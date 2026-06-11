@@ -458,3 +458,10 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
 
     Ok(())
 }
+
+/// The public entry point used by `#[cubekit::main]`: pick the backend from the
+/// environment (cubekit-spec §4) and run the app. A backend the table selects but
+/// that isn't compiled in is a startup error naming the feature.
+pub fn run_app<A: App>(_info: AppInfo) -> anyhow::Result<()> {
+    todo!("Phase 11/12 green: select_backend from env, construct it, run_with_backend")
+}

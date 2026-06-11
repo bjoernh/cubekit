@@ -1,0 +1,86 @@
+//! Phase 11 red tests for metadata emission (cubekit-spec §9.4). Emitted TOML is
+//! verified by round-tripping through the `cube-config` loaders (the
+//! "agree by construction" promise), plus a golden for the network drop-in.
+
+use cubekit::app::{AppInfo, Category, Input, Requires, Sensor};
+use cubekit::emit::{emit_manifest, emit_network_dropin, emit_schema};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, cubekit::ParamEnum)]
+pub enum Mode {
+    Calm,
+    Wild,
+}
+
+#[derive(Clone, Debug, cubekit::Params)]
+#[params(schema_version = 3)]
+pub struct Cfg {
+    /// Number of grains.
+    #[param(default = 4000, min = 100, max = 20_000, step = 100, group = "sim")]
+    pub particles: u32,
+    #[param(default = Mode::Calm)]
+    pub mode: Mode,
+}
+
+fn net_app() -> AppInfo {
+    AppInfo {
+        name: "voxel-sand",
+        display_name: "Voxel Sand",
+        version: "2.0.0",
+        category: Category::Animation,
+        idle_blank: true,
+        requires: Requires {
+            inputs: &[Input::Joystick],
+            sensors: &[Sensor::Imu],
+            network: true,
+        },
+        ..AppInfo::defaults()
+    }
+}
+
+#[test]
+fn manifest_roundtrips_through_cube_config() {
+    let toml = emit_manifest(&net_app());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manifest.toml");
+    std::fs::write(&path, &toml).unwrap();
+
+    let m = cube_config::load_manifest(&path).expect("emitted manifest must parse");
+    assert_eq!(m.app.name, "voxel-sand");
+    assert_eq!(m.app.version.to_string(), "2.0.0");
+    let req = m.requires.expect("requires section");
+    assert!(req.network, "network capability preserved");
+    assert!(req.cubekit.is_some(), "cubekit SDK version filled in");
+    assert!(req.libcube.is_none(), "exactly one of libcube/cubekit");
+    assert!(req.inputs.iter().any(|i| i == "joystick"));
+    assert!(req.sensors.iter().any(|s| s == "imu"));
+    assert!(m.power.expect("power section").idle_blank, "idle_blank preserved");
+}
+
+#[test]
+fn schema_roundtrips_through_cube_config() {
+    let toml = emit_schema::<Cfg>("voxel-sand");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("schema.toml");
+    std::fs::write(&path, &toml).unwrap();
+
+    let s = cube_config::load_schema(&path).expect("emitted schema must parse");
+    assert_eq!(s.schema_version, 3);
+    let p = s.params.get("particles").expect("particles param");
+    assert_eq!(p.ty, cube_config::ParamType::Int);
+    assert_eq!(p.default, cube_proto::ParamValue::Int(4000));
+    assert_eq!(p.min, Some(cube_proto::ParamValue::Int(100)));
+    assert_eq!(p.max, Some(cube_proto::ParamValue::Int(20_000)));
+    assert!(s.params.contains_key("mode"));
+    assert_eq!(s.params["mode"].ty, cube_config::ParamType::Enum);
+}
+
+#[test]
+fn network_dropin_only_when_required() {
+    // Present + non-empty when network is required.
+    let with = emit_network_dropin(&net_app()).expect("drop-in when requires.network");
+    assert!(with.contains("[Service]"), "valid systemd drop-in: {with}");
+
+    // Absent when network is not required.
+    let plain = AppInfo { name: "x", ..AppInfo::defaults() };
+    assert!(emit_network_dropin(&plain).is_none(), "no drop-in without network");
+}
