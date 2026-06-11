@@ -8,9 +8,11 @@
 //! face's physical top-left, consistent with `to_strip` by construction).
 
 pub mod color;
+pub mod space;
 pub mod toast;
 
 pub use color::{hsv, lerp, Palette};
+pub use space::{line_3d, set_pixel_3d, splat_3d, splat_weights, Particle, Particles};
 pub use toast::{Priority, Toast, ToastQueue, ToastStyle};
 
 use embedded_graphics::geometry::{OriginDimensions, Point, Size};
