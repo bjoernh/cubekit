@@ -7,6 +7,7 @@
 //!
 //! This crate is currently a scaffold; functional modules are added in later phases.
 
+pub mod adminsock;
 pub mod app;
 pub mod backend;
 pub mod input;
