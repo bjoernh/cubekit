@@ -25,7 +25,7 @@ should always reflect the current state of the workspace's test suite.
 | §6.4 | Color utilities | `tests/render.rs` (hsv primaries/wrap/clamp, lerp endpoints/clamp, Palette::sample) | DONE |
 | §6.5 | Toasts (in-app notifications) | `tests/render.rs` (priority order, one-visible, expiry-from-first-display) | DONE |
 | §7 | Async model (embedded tokio) | `tests/runtime.rs` (spawn/take-once, Task drop=abort, spawn_blocking, events in-order drain, Resource snapshot/age/error + from_stream latest-value-wins, paused_aware_interval, lifecycle watch, shutdown_timeout budget) | DONE |
-| §8.1 | Joystick / controller | | TODO |
+| §8.1 | Joystick / controller | `tests/input.rs` (edge detection, deadzone, dpad fold, ordered events, snapshot resync, release_all, map_wire/map_key reserved-key drops) | DONE |
 | §8.2 | IMU | | TODO |
 | §8.3 | Audio | | TODO |
 | §9.1 | Parameters: the derive | `tests/params.rs` (Default-from-attributes, schema as cube_config::Schema, type→ParamType mapping, get/all, set clamp + type/readonly/unknown/enum validation), `tests/params_int_types.rs` (wide ints), `tests/ui/*` (compile-fail: unsupported type, missing default) | DONE |

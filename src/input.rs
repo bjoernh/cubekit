@@ -82,54 +82,112 @@ impl Joystick {
     /// Start a new frame: snapshot the current button state as `prev` (so edges
     /// are computed against it) and clear this frame's event buffer.
     pub fn begin_frame(&mut self) {
-        todo!("Phase 7 green: prev = cur; events.clear()")
+        self.prev.clone_from(&self.cur);
+        self.events.clear();
     }
 
     /// Apply one semantic input event to the current frame's state.
-    pub fn handle(&mut self, _event: RawEvent) {
-        todo!("Phase 7 green: update cur/axes/connected, append to events")
+    pub fn handle(&mut self, event: RawEvent) {
+        match event {
+            RawEvent::Button(button, pressed) => {
+                self.cur.insert(button, pressed);
+            }
+            RawEvent::Axis(axis, value) => {
+                self.axes.insert(axis, value);
+            }
+            RawEvent::Connected(connected) => {
+                self.connected = connected;
+            }
+        }
+        self.events.push(event);
     }
 
     /// Resync to an absolute `input.snapshot`: held buttons become exactly
     /// `held`, axes become `axes`; previously-held buttons not in `held` read as
     /// `just_released` this frame.
-    pub fn apply_snapshot(&mut self, _held: &[Button], _axes: &[(Axis, f32)]) {
-        todo!("Phase 7 green: replace cur with the snapshot set; set axes")
+    pub fn apply_snapshot(&mut self, held: &[Button], axes: &[(Axis, f32)]) {
+        // Every previously-known button starts `false`, then the held set is
+        // applied on top, so buttons held before but absent from `held` end up
+        // `false` (and thus `just_released` against `prev`).
+        for value in self.cur.values_mut() {
+            *value = false;
+        }
+        for &button in held {
+            self.cur.insert(button, true);
+        }
+        for &(axis, value) in axes {
+            self.axes.insert(axis, value);
+        }
     }
 
     /// Synthesize releases for everything currently held (focus change).
     pub fn release_all(&mut self) {
-        todo!("Phase 7 green: clear cur so held buttons read as just_released")
+        for value in self.cur.values_mut() {
+            *value = false;
+        }
     }
 
     /// Whether `button` is currently held.
     #[must_use]
-    pub fn pressed(&self, _button: Button) -> bool {
-        todo!("Phase 7 green: cur")
+    pub fn pressed(&self, button: Button) -> bool {
+        self.cur.get(&button).copied().unwrap_or(false)
     }
 
     /// Whether `button` went down this frame.
     #[must_use]
-    pub fn just_pressed(&self, _button: Button) -> bool {
-        todo!("Phase 7 green: cur && !prev")
+    pub fn just_pressed(&self, button: Button) -> bool {
+        self.pressed(button) && !self.prev.get(&button).copied().unwrap_or(false)
     }
 
     /// Whether `button` went up this frame.
     #[must_use]
-    pub fn just_released(&self, _button: Button) -> bool {
-        todo!("Phase 7 green: !cur && prev")
+    pub fn just_released(&self, button: Button) -> bool {
+        !self.pressed(button) && self.prev.get(&button).copied().unwrap_or(false)
     }
 
     /// The deadzoned value of `axis` in `-1.0..=1.0` (0 within the deadzone).
     #[must_use]
-    pub fn axis(&self, _axis: Axis) -> f32 {
-        todo!("Phase 7 green: apply deadzone")
+    pub fn axis(&self, axis: Axis) -> f32 {
+        let raw = self.axes.get(&axis).copied().unwrap_or(0.0);
+        if raw.abs() < self.deadzone {
+            0.0
+        } else {
+            raw
+        }
     }
 
     /// The folded dpad direction (digital buttons + analog), or `None` if neutral.
     #[must_use]
     pub fn dpad(&self) -> Option<Dir> {
-        todo!("Phase 7 green: dominant cardinal from digital + analog")
+        let mut x = self.axis(Axis::X);
+        let mut y = self.axis(Axis::Y);
+
+        if self.pressed(Button::Right) {
+            x += 1.0;
+        }
+        if self.pressed(Button::Left) {
+            x -= 1.0;
+        }
+        if self.pressed(Button::Down) {
+            y += 1.0;
+        }
+        if self.pressed(Button::Up) {
+            y -= 1.0;
+        }
+
+        if x.abs() >= y.abs() {
+            if x > 0.0 {
+                Some(Dir::Right)
+            } else if x < 0.0 {
+                Some(Dir::Left)
+            } else {
+                None
+            }
+        } else if y > 0.0 {
+            Some(Dir::Down)
+        } else {
+            Some(Dir::Up)
+        }
     }
 
     /// Whether a device is connected.
@@ -148,14 +206,50 @@ impl Joystick {
 /// Map a control-plane `input.event` (`kind`, `code`, `value`) to a semantic
 /// event. Returns `None` for reserved keys (Back/Home/Power) and unmapped codes.
 #[must_use]
-pub fn map_wire(_kind: &str, _code: &str, _value: i32) -> Option<RawEvent> {
-    todo!("Phase 7 green: name table; reserved back/home/power -> None")
+pub fn map_wire(kind: &str, code: &str, value: i32) -> Option<RawEvent> {
+    if kind != "key" && kind != "btn" {
+        return None;
+    }
+
+    let button = match code {
+        "btn_a" => Button::A,
+        "btn_b" => Button::B,
+        "btn_x" => Button::X,
+        "btn_y" => Button::Y,
+        "btn_tl" => Button::L,
+        "btn_tr" => Button::R,
+        "btn_start" => Button::Start,
+        "btn_select" => Button::Select,
+        "up" => Button::Up,
+        "down" => Button::Down,
+        "left" => Button::Left,
+        "right" => Button::Right,
+        // Reserved lifecycle keys (back/home/power) and anything unmapped
+        // never surface to apps.
+        _ => return None,
+    };
+
+    Some(RawEvent::Button(button, value != 0))
 }
 
 /// Map a fallback keyboard key name + pressed flag to a semantic event. Returns
 /// `None` for keys reserved by the fallback backend (lifecycle keys) and unmapped
 /// keys.
 #[must_use]
-pub fn map_key(_key: &str, _pressed: bool) -> Option<RawEvent> {
-    todo!("Phase 7 green: keyboard table (arrows/wasd/z/x/enter), reserved -> None")
+pub fn map_key(key: &str, pressed: bool) -> Option<RawEvent> {
+    let button = match key {
+        "up" | "w" => Button::Up,
+        "down" | "s" => Button::Down,
+        "left" | "a" => Button::Left,
+        "right" | "d" => Button::Right,
+        "z" => Button::A,
+        "x" => Button::B,
+        "enter" => Button::Start,
+        "shift" => Button::Select,
+        // Lifecycle keys reserved by the fallback backend (f1/f2/f3) and
+        // anything unmapped never surface to apps.
+        _ => return None,
+    };
+
+    Some(RawEvent::Button(button, pressed))
 }
