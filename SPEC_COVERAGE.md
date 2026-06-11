@@ -24,7 +24,7 @@ should always reflect the current state of the workspace's test suite.
 | §6.3 | The 3D surface layer (the animation layer) | `tests/render3d.rs` (set_pixel_3d nearest, splat_weights energy=1 incl. edge-straddle across 2 faces, splat_3d energy-preserving deposit, line endpoints, Particles semi-implicit determinism) + `topo::project_to_surface` unit test | DONE |
 | §6.4 | Color utilities | `tests/render.rs` (hsv primaries/wrap/clamp, lerp endpoints/clamp, Palette::sample) | DONE |
 | §6.5 | Toasts (in-app notifications) | `tests/render.rs` (priority order, one-visible, expiry-from-first-display) | DONE |
-| §7 | Async model (embedded tokio) | | TODO |
+| §7 | Async model (embedded tokio) | `tests/runtime.rs` (spawn/take-once, Task drop=abort, spawn_blocking, events in-order drain, Resource snapshot/age/error + from_stream latest-value-wins, paused_aware_interval, lifecycle watch, shutdown_timeout budget) | DONE |
 | §8.1 | Joystick / controller | | TODO |
 | §8.2 | IMU | | TODO |
 | §8.3 | Audio | | TODO |

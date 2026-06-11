@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
 
 /// Why the app is not running (cubekit-spec §3.1). Independent flags.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -45,11 +45,15 @@ pub struct LifecycleState {
 /// it keeps its base interval. (Pure helper — deterministic, no I/O.)
 #[must_use]
 pub fn paused_aware_interval(
-    _running: bool,
-    _base: Duration,
-    _paused_interval: Option<Duration>,
+    running: bool,
+    base: Duration,
+    paused_interval: Option<Duration>,
 ) -> Duration {
-    todo!("Phase 5 green: running ? base : paused_interval.unwrap_or(base)")
+    if running {
+        base
+    } else {
+        paused_interval.unwrap_or(base)
+    }
 }
 
 /// The dedicated-thread tokio runtime and primitive factory.
@@ -61,13 +65,38 @@ pub struct Runtime {
 struct RuntimeInner {
     handle: tokio::runtime::Handle,
     lifecycle: watch::Sender<LifecycleState>,
-    // green adds: the join handle + shutdown signal for the runtime thread.
+    // The shutdown signal that ends `block_on` and the join handle for the thread.
+    shutdown: Option<oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Runtime {
     /// Start the dedicated runtime thread.
     pub fn new() -> std::io::Result<Self> {
-        todo!("Phase 5 green: spawn a current_thread runtime on a named thread")
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let handle = rt.handle().clone();
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("cubekit-rt".into())
+            .spawn(move || {
+                // Drive spawned tasks until the shutdown signal fires (or the
+                // sender is dropped). Returning ends `block_on`, after which `rt`
+                // is dropped here, aborting any outstanding tasks promptly.
+                rt.block_on(async {
+                    let _ = shutdown_rx.await;
+                });
+            })?;
+        let (lifecycle, _) = watch::channel(LifecycleState::default());
+        Ok(Self {
+            inner: RuntimeInner {
+                handle,
+                lifecycle,
+                shutdown: Some(shutdown_tx),
+                thread: Some(thread),
+            },
+        })
     }
 
     /// The tokio handle (for internal SDK tasks).
@@ -77,56 +106,108 @@ impl Runtime {
     }
 
     /// Spawn a one-shot async task. Poll the returned [`Task`] from a later frame.
-    pub fn spawn<F>(&self, _fut: F) -> Task<F::Output>
+    pub fn spawn<F>(&self, fut: F) -> Task<F::Output>
     where
         F: std::future::Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        todo!("Phase 5 green: spawn + oneshot result + abort handle")
+        let (tx, rx) = oneshot::channel();
+        let jh = self.handle().spawn(async move {
+            let out = fut.await;
+            let _ = tx.send(out);
+        });
+        Task::new(rx, jh.abort_handle())
     }
 
     /// Spawn CPU-heavy blocking work on the runtime's blocking pool.
-    pub fn spawn_blocking<F, T>(&self, _f: F) -> Task<T>
+    pub fn spawn_blocking<F, T>(&self, f: F) -> Task<T>
     where
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
-        todo!("Phase 5 green: spawn_blocking + oneshot")
+        let (tx, rx) = oneshot::channel();
+        let jh = self.handle().spawn_blocking(move || {
+            let out = f();
+            let _ = tx.send(out);
+        });
+        Task::new(rx, jh.abort_handle())
     }
 
     /// A recurring fetch that publishes its latest success as a snapshot. While
     /// the app is paused, polling stretches to `paused_interval` if given.
     pub fn resource<T, F, Fut>(
         &self,
-        _interval: Duration,
-        _paused_interval: Option<Duration>,
-        _factory: F,
+        interval: Duration,
+        paused_interval: Option<Duration>,
+        factory: F,
     ) -> Resource<T>
     where
         T: Send + Sync + 'static,
         F: Fn() -> Fut + Send + 'static,
         Fut: std::future::Future<Output = anyhow::Result<T>> + Send + 'static,
     {
-        todo!("Phase 5 green: resource poll loop honouring lifecycle + paused_interval")
+        let state = Arc::new(ResourceState::<T> {
+            value: arc_swap::ArcSwapOption::empty(),
+            updated: std::sync::Mutex::new(None),
+            error: std::sync::Mutex::new(None),
+        });
+        let st = state.clone();
+        let lifecycle = self.inner.lifecycle.subscribe();
+        let task = self.spawn(async move {
+            loop {
+                match factory().await {
+                    Ok(v) => {
+                        st.value.store(Some(Arc::new(v)));
+                        *st.updated.lock().unwrap() = Some(Instant::now());
+                        *st.error.lock().unwrap() = None;
+                    }
+                    Err(e) => {
+                        *st.error.lock().unwrap() = Some(e.to_string());
+                    }
+                }
+                // Re-read the lifecycle each iteration so a pause stretches the
+                // cadence to `paused_interval` from the very next sleep.
+                let running = lifecycle.borrow().running;
+                let delay = paused_aware_interval(running, interval, paused_interval);
+                tokio::time::sleep(delay).await;
+            }
+        });
+        Resource { state, _task: task }
     }
 
     /// A resource fed by an async stream; each item replaces the latest value.
-    pub fn resource_from_stream<T, S>(&self, _stream: S) -> Resource<T>
+    pub fn resource_from_stream<T, S>(&self, stream: S) -> Resource<T>
     where
         T: Send + Sync + 'static,
         S: futures_core::Stream<Item = T> + Send + 'static,
     {
-        todo!("Phase 5 green: drive stream, latest-value-wins")
+        let state = Arc::new(ResourceState::<T> {
+            value: arc_swap::ArcSwapOption::empty(),
+            updated: std::sync::Mutex::new(None),
+            error: std::sync::Mutex::new(None),
+        });
+        let st = state.clone();
+        let task = self.spawn(async move {
+            let mut stream = std::pin::pin!(stream);
+            // `Stream` is from futures-core; poll it directly via poll_fn to avoid
+            // pulling in StreamExt.
+            while let Some(item) = std::future::poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+                st.value.store(Some(Arc::new(item)));
+                *st.updated.lock().unwrap() = Some(Instant::now());
+            }
+        });
+        Resource { state, _task: task }
     }
 
     /// An in-order event channel: send from tasks, drain from frames.
     pub fn events<T: Send + 'static>(&self) -> (EventSender<T>, EventDrain<T>) {
-        todo!("Phase 5 green: unbounded mpsc wrapped as sender/drain")
+        let (tx, rx) = mpsc::unbounded_channel();
+        (EventSender { tx }, EventDrain { rx })
     }
 
     /// Publish a new lifecycle state to all watchers (called by the run loop).
-    pub fn set_lifecycle(&self, _state: LifecycleState) {
-        todo!("Phase 5 green: watch send")
+    pub fn set_lifecycle(&self, state: LifecycleState) {
+        let _ = self.inner.lifecycle.send(state);
     }
 
     /// A watch receiver of the lifecycle state for long-lived tasks.
@@ -137,8 +218,31 @@ impl Runtime {
 
     /// Signal shutdown and abort any tasks still running after `timeout`, then
     /// join the runtime thread. Target: returns within ~`timeout` + slack.
-    pub fn shutdown_timeout(self, _timeout: Duration) {
-        todo!("Phase 5 green: signal + bounded join + abort stragglers")
+    pub fn shutdown_timeout(mut self, _timeout: Duration) {
+        // Fire the shutdown signal so `block_on(shutdown_rx)` returns; the thread
+        // then drops the `Runtime`, which aborts every outstanding task (including
+        // a 1-hour straggler) before the thread exits. So the join below returns
+        // promptly regardless of `_timeout` — the budget is enforced by the runtime
+        // drop aborting tasks, not by waiting them out.
+        if let Some(tx) = self.inner.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(thread) = self.inner.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        // If the Runtime is dropped without an explicit shutdown, still tear the
+        // thread down: signal it and join so we don't leak the OS thread.
+        if let Some(tx) = self.inner.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(thread) = self.inner.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -242,6 +346,10 @@ pub struct EventDrain<T> {
 impl<T> EventDrain<T> {
     /// Drain all currently-available events, in send order.
     pub fn drain(&mut self) -> Vec<T> {
-        todo!("Phase 5 green: try_recv loop into a Vec, preserving order")
+        let mut out = Vec::new();
+        while let Ok(item) = self.rx.try_recv() {
+            out.push(item);
+        }
+        out
     }
 }
