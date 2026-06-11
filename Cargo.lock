@@ -491,6 +491,7 @@ dependencies = [
  "embedded-graphics",
  "gilrs",
  "glam",
+ "indexmap",
  "nix 0.29.0",
  "proptest",
  "rustfft",

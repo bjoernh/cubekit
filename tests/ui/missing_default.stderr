@@ -1,0 +1,5 @@
+error: field `count` is missing the required `default` in #[param(default = ...)]
+ --> tests/ui/missing_default.rs:6:5
+  |
+6 |     #[param(min = 0, max = 10)]
+  |     ^

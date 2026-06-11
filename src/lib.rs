@@ -10,6 +10,14 @@
 pub mod params;
 pub mod topo;
 
+pub use cubekit_macros::{ParamEnum, Params};
+
+/// Implementation details used by the derive macros. Not part of the public API.
+#[doc(hidden)]
+pub mod __private {
+    pub use indexmap::IndexMap;
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

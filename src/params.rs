@@ -99,38 +99,57 @@ pub struct ParamStore<P: Params> {
 impl<P: Params> ParamStore<P> {
     /// Create a store seeded with `initial` at `seq = 0`.
     #[must_use]
-    pub fn new(_initial: P) -> Self {
-        todo!("Phase 2 green: seed arc-swap snapshot at seq 0")
+    pub fn new(initial: P) -> Self {
+        Self {
+            inner: arc_swap::ArcSwap::from_pointee(Snapshot {
+                params: initial,
+                seq: 0,
+            }),
+        }
     }
 
     /// Load the current snapshot (params + seq).
     #[must_use]
     pub fn snapshot(&self) -> Arc<Snapshot<P>> {
-        todo!("Phase 2 green: arc-swap load")
+        self.inner.load_full()
     }
 
     /// The current publish sequence number.
     #[must_use]
     pub fn seq(&self) -> u64 {
-        todo!("Phase 2 green: current seq")
+        self.inner.load().seq
     }
 
     /// Validate, clamp, and apply one write, publishing a new snapshot. Returns
     /// the new sequence number. On error the published snapshot is unchanged.
-    pub fn set(&self, _key: &str, _value: ParamValue) -> Result<u64, ParamError> {
-        todo!("Phase 2 green: clone-modify-validate-publish")
+    pub fn set(&self, key: &str, value: ParamValue) -> Result<u64, ParamError> {
+        let current = self.inner.load();
+        let mut params = current.params.clone();
+        params.set(key, value)?;
+        let seq = current.seq + 1;
+        self.inner.store(Arc::new(Snapshot { params, seq }));
+        Ok(seq)
     }
 
     /// Apply many writes atomically: validate all against a working copy, and
     /// publish once if every write succeeds, else apply none. Returns the new
     /// sequence number.
-    pub fn set_many(&self, _values: Vec<(String, ParamValue)>) -> Result<u64, ParamError> {
-        todo!("Phase 2 green: all-or-nothing batch apply")
+    pub fn set_many(&self, values: Vec<(String, ParamValue)>) -> Result<u64, ParamError> {
+        let current = self.inner.load();
+        let mut params = current.params.clone();
+        for (key, value) in values {
+            params.set(&key, value)?;
+        }
+        let seq = current.seq + 1;
+        self.inner.store(Arc::new(Snapshot { params, seq }));
+        Ok(seq)
     }
 
     /// Replace the whole snapshot atomically (e.g. `preset.load`), publishing a
     /// new sequence. Returns the new sequence number.
-    pub fn replace(&self, _params: P) -> u64 {
-        todo!("Phase 2 green: whole-snapshot atomic swap")
+    pub fn replace(&self, params: P) -> u64 {
+        let seq = self.inner.load().seq + 1;
+        self.inner.store(Arc::new(Snapshot { params, seq }));
+        seq
     }
 }

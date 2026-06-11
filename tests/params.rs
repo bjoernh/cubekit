@@ -1,6 +1,6 @@
 //! Phase 2 red tests for `cubekit` parameters (cubekit-spec §9.1–9.3):
 //! `#[derive(Params)]`, `#[derive(ParamEnum)]`, and the `ParamStore`.
-#![allow(clippy::float_cmp)]
+#![allow(clippy::float_cmp, clippy::field_reassign_with_default)]
 
 use cubekit::params::{ParamEnum as _, ParamError, ParamStore, Params as _};
 use cube_config::ParamType;

@@ -1,0 +1,5 @@
+error: unsupported parameter field type: expected bool, an integer, f32/f64, String, a #[derive(ParamEnum)] type, or cube_proto::Color/Vec2/Vec3
+ --> tests/ui/unsupported_field_type.rs:7:16
+  |
+7 |     pub items: Vec<u8>,
+  |                ^^^
