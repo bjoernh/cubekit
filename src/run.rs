@@ -54,6 +54,10 @@ pub enum Action {
 
 /// The derived run state (cubekit-spec §3.2).
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "these are the §3.2 run-state axes, not a configuration record"
+)]
 pub struct RunState {
     starting: bool,
     focused: bool,
@@ -107,33 +111,105 @@ impl RunState {
     /// The current pause causes.
     #[must_use]
     pub fn pause_causes(&self) -> PauseCauses {
-        todo!("Phase 6 green: focus_lost = !focused && !starting; blanked = !power_active")
+        PauseCauses {
+            focus_lost: !self.focused && !self.starting,
+            blanked: !self.power_active,
+        }
     }
 
     /// The lifecycle state for the runtime watch (running + causes).
     #[must_use]
     pub fn lifecycle(&self) -> LifecycleState {
-        todo!("Phase 6 green: LifecycleState from running + causes")
+        LifecycleState {
+            running: self.running,
+            causes: self.pause_causes(),
+        }
     }
 
     /// Apply one event, returning the hook actions the loop must perform, in
     /// order. Maintains the §3.2 invariants (single pause/resume edges, priming,
     /// pause-before-stop, power-only-wake snapshot rule).
-    pub fn apply(&mut self, _event: Event) -> Vec<Action> {
-        todo!("Phase 6 green: edge-detecting reducer per §3.2")
+    pub fn apply(&mut self, event: Event) -> Vec<Action> {
+        // No actions after stop is final.
+        if self.stopped {
+            return vec![];
+        }
+
+        let was_running = self.running;
+
+        match event {
+            Event::PresentAccepted => {
+                // Priming → focused, with no hook.
+                if self.starting {
+                    self.starting = false;
+                    self.focused = true;
+                }
+            }
+            Event::FocusGained => {
+                self.focused = true;
+                self.starting = false;
+                self.pending_snapshot = true;
+            }
+            Event::FocusLost => {
+                self.focused = false;
+            }
+            Event::PowerBlanked => {
+                self.power_active = false;
+            }
+            Event::PowerActive => {
+                self.power_active = true;
+            }
+            Event::Sigterm => {
+                self.stopping = true;
+            }
+            Event::Stopping => {
+                self.stopping = true;
+                self.focused = false;
+            }
+        }
+
+        // Stop handling: pause-before-stop, then stop, terminal.
+        if self.stopping {
+            let mut actions = vec![];
+            if was_running {
+                // Synthesized as focus.lost/"stopping": focus_lost is always true.
+                actions.push(Action::Pause(PauseCauses {
+                    focus_lost: true,
+                    blanked: !self.power_active,
+                }));
+            }
+            actions.push(Action::Stop);
+            self.running = false;
+            self.stopped = true;
+            return actions;
+        }
+
+        // Non-stop: recompute running and emit a single pause/resume edge.
+        self.running = (self.starting || self.focused) && self.power_active;
+
+        if was_running && !self.running {
+            vec![Action::Pause(self.pause_causes())]
+        } else if !was_running && self.running {
+            let snap = self.pending_snapshot;
+            self.pending_snapshot = false;
+            vec![Action::Resume { apply_input_snapshot: snap }]
+        } else {
+            vec![]
+        }
     }
 }
 
 /// Clamp a raw inter-frame delta to `max(2 × frame_period, 100 ms)` so a debugger
 /// pause or a long resume gap cannot explode a physics step (cubekit-spec §5.2).
 #[must_use]
-pub fn clamp_dt(_raw: Duration, _frame_period: Duration) -> Duration {
-    todo!("Phase 6 green: raw.min(max(2*period, 100ms))")
+pub fn clamp_dt(raw: Duration, frame_period: Duration) -> Duration {
+    let ceiling = (2 * frame_period).max(Duration::from_millis(100));
+    raw.min(ceiling)
 }
 
 /// Whether the loop should render+present this iteration: only when running and a
 /// frame is due (the loop always drains the runtime regardless, §5.1).
 #[must_use]
-pub fn should_produce_frame(_running: bool, _frame_due: bool) -> bool {
-    todo!("Phase 6 green: running && frame_due")
+pub fn should_produce_frame(running: bool, frame_due: bool) -> bool {
+    running && frame_due
 }

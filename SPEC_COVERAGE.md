@@ -9,7 +9,7 @@ should always reflect the current state of the workspace's test suite.
 | Spec § | Topic | Test(s) | Status |
 |---|---|---|---|
 | §3.1 | The `App` trait | | TODO |
-| §3.2 | Lifecycle mapping and guarantees | | TODO |
+| §3.2 | Lifecycle mapping and guarantees | `tests/run.rs` (priming F1, focus/power pause-resume edges, both-causes->one pause F2, power-only-wake no snapshot F5, pause-before-stop, alternation proptest) | DONE |
 | §3.3 | Startup phases | | TODO |
 | §3.4 | Error model | | TODO |
 | §3.5 | Protocol compatibility: v6 only | | TODO |
@@ -17,7 +17,7 @@ should always reflect the current state of the workspace's test suite.
 | §4.2 | Remote backend (dev, LAN) | | TODO |
 | §4.3 | Fallback backend (dev, no cubed/DRM/Pi) | | TODO |
 | §5.1 | Anatomy of a loop iteration | | TODO |
-| §5.2 | Pacing | | TODO |
+| §5.2 | Pacing | `tests/run.rs` (clamp_dt ceiling, should_produce_frame) | DONE |
 | §5.3 | Latency and load accessors | | TODO |
 | §6.1 | Surfaces and embedded-graphics | `tests/render.rs` (Strip/FaceView DrawTarget, clip, FaceView↔to_strip consistency) | DONE |
 | §6.2 | Cube topology (the game layer) | `tests/topo.rs` (reversibility, totality, strip bijection, world roundtrip, axis orientation, rotation algebra, adjacency reciprocity) + inline unit tests in `src/topo.rs` | DONE |
