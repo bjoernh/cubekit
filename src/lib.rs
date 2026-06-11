@@ -8,6 +8,7 @@
 //! This crate is currently a scaffold; functional modules are added in later phases.
 
 pub mod params;
+pub mod render;
 pub mod topo;
 
 pub use cubekit_macros::{ParamEnum, Params};
