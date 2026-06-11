@@ -30,7 +30,7 @@ should always reflect the current state of the workspace's test suite.
 | §8.3 | Audio | | TODO |
 | §9.1 | Parameters: the derive | `tests/params.rs` (Default-from-attributes, schema as cube_config::Schema, type→ParamType mapping, get/all, set clamp + type/readonly/unknown/enum validation), `tests/params_int_types.rs` (wide ints), `tests/ui/*` (compile-fail: unsupported type, missing default) | DONE |
 | §9.2 | Parameters: runtime semantics | `tests/params.rs` (`ParamStore` arc-swap snapshot, seq monotonicity, atomic set/set_many/replace = preset.load atomicity) | DONE |
-| §9.3 | Persistence | | TODO |
+| §9.3 | Persistence | `tests/persistence.rs` (XDG paths, schema-default fallback, save/load roundtrip, flock mutual exclusion, paused-time debounce idle-flush + forced flush on stop) | DONE |
 | §9.4 | Schema, manifest, and unit-drop-in emission | | TODO |
 | §10 | The fallback admin socket | | TODO |
 | §11 | Crate layout, dependencies, packaging | | TODO |
