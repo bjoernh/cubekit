@@ -4,6 +4,7 @@
 //! `to_strip` bijection onto the strip, world roundtrip + on-surface, rotation
 //! algebra. Concrete fixtures pin the libcube conventions (face order, strip
 //! layout `left|front|right|back|top|bottom`, world axes `front=+Z … bottom=-Y`).
+#![allow(clippy::cast_possible_wrap, clippy::many_single_char_names)]
 
 use cubekit::topo::{
     self, Dir, Edge, Face, FacePos, Rotation, FACE_SIZE, MAX_INDEX, STRIP_HEIGHT, STRIP_WIDTH,

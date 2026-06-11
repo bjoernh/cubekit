@@ -16,9 +16,42 @@
 //!   `Screen(0,0)` at top-left, screen-x→right, screen-y→down, and `cross(R,D)`
 //!   the inward normal.
 //!
-//! NOTE (Phase 1 skeleton): trivial contract items (`Face`/`Dir`/`FacePos`
-//! constructors and accessors) are implemented; the geometric functions are
-//! `todo!()` and are filled in by the Phase 1 green implementation.
+//! # World mapping
+//!
+//! Each face lies on the plane `|coord| = HALF` with `HALF = 32.0` (libcube
+//! `CUBE_CENTER`). The two in-plane axes span the pixel-*center* positions of a
+//! 64×64 grid: local coordinate `i ∈ 0..=63` maps to the in-plane offset
+//! `i - 31.5`, i.e. the row of centres `-31.5, -30.5, …, +31.5`.
+//!
+//! For each face we record its local frame as three unit world vectors:
+//! the screen-right `r`, the screen-down `d`, and the outward normal `n` (so the
+//! libcube *inward* normal is `cross(r, d) = -n`). The world point of a pixel is
+//!
+//! ```text
+//! to_world(face, x, y) = n*HALF + r*(x - 31.5) + d*(y - 31.5)
+//! ```
+//!
+//! Per-face frames (derived from libcube `cubeFaceQuad`):
+//!
+//! | face   | r (screen-right) | d (screen-down) | n (outward) |
+//! |--------|------------------|-----------------|-------------|
+//! | front  | +x               | -y              | +z          |
+//! | right  | -z               | -y              | +x          |
+//! | back   | -x               | -y              | -z          |
+//! | left   | +z               | -y              | -x          |
+//! | top    | +x               | +z              | +y          |
+//! | bottom | +x               | -z              | -y          |
+//!
+//! `from_world` snaps a world point to the face whose plane it is nearest, then
+//! to the nearest pixel centre; `from_world(to_world(p)) == Some(p)` exactly for
+//! all 24576 positions.
+//!
+//! # Rotation convention
+//!
+//! [`Rotation::apply`] rotates a heading **counter-clockwise** (as seen looking at
+//! a face from outside, with x→right and y→down): `R90` sends
+//! `Right → Up → Left → Down → Right`. [`Rotation::compose`] is `self` then
+//! `other`. `step`/`neighbor` are consistent with this choice.
 
 use embedded_graphics::geometry::Point;
 use glam::Vec3;
@@ -31,6 +64,11 @@ pub const MAX_INDEX: u8 = 63;
 pub const STRIP_WIDTH: u32 = 384;
 /// Height of the unwrapped strip.
 pub const STRIP_HEIGHT: u32 = 64;
+
+/// Half the cube edge length in world units (libcube `CUBE_CENTER`).
+const HALF: f32 = 32.0;
+/// In-plane offset of pixel centre `i`: `i - (FACE_SIZE/2 - 0.5)`.
+const CENTER_OFFSET: f32 = 31.5;
 
 /// One of the cube's six faces. Discriminants match libcube `ScreenNumber`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -60,6 +98,38 @@ impl Face {
     pub const fn index(self) -> u8 {
         self as u8
     }
+
+    /// Physical strip-band index (libcube `Pack`: `left|front|right|back|top|bottom`).
+    const fn strip_band(self) -> i32 {
+        match self {
+            Face::Left => 0,
+            Face::Front => 1,
+            Face::Right => 2,
+            Face::Back => 3,
+            Face::Top => 4,
+            Face::Bottom => 5,
+        }
+    }
+
+    /// The face's local world frame: `(screen-right, screen-down, outward-normal)`,
+    /// each a unit vector. The libcube *inward* normal is `cross(r, d) = -n`.
+    const fn frame(self) -> (Vec3, Vec3, Vec3) {
+        // Unit basis vectors as const-friendly literals.
+        const PX: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+        const NX: Vec3 = Vec3::new(-1.0, 0.0, 0.0);
+        const PY: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+        const NY: Vec3 = Vec3::new(0.0, -1.0, 0.0);
+        const PZ: Vec3 = Vec3::new(0.0, 0.0, 1.0);
+        const NZ: Vec3 = Vec3::new(0.0, 0.0, -1.0);
+        match self {
+            Face::Front => (PX, NY, PZ),
+            Face::Right => (NZ, NY, PX),
+            Face::Back => (NX, NY, NZ),
+            Face::Left => (PZ, NY, NX),
+            Face::Top => (PX, PZ, PY),
+            Face::Bottom => (PX, NZ, NY),
+        }
+    }
 }
 
 /// A direction of travel within a face's local frame (screen-space).
@@ -87,6 +157,17 @@ impl Dir {
             Dir::Right => Dir::Left,
         }
     }
+
+    /// The unit world vector of this heading in `face`'s local frame.
+    fn world(self, face: Face) -> Vec3 {
+        let (r, d, _) = face.frame();
+        match self {
+            Dir::Right => r,
+            Dir::Left => -r,
+            Dir::Down => d,
+            Dir::Up => -d,
+        }
+    }
 }
 
 /// An edge of a face, named by the local direction it bounds.
@@ -96,6 +177,28 @@ pub enum Edge {
     Bottom,
     Left,
     Right,
+}
+
+impl Edge {
+    /// The outward heading that leaves a face across this edge.
+    const fn outward(self) -> Dir {
+        match self {
+            Edge::Top => Dir::Up,
+            Edge::Bottom => Dir::Down,
+            Edge::Left => Dir::Left,
+            Edge::Right => Dir::Right,
+        }
+    }
+
+    /// The edge bounded by an outward heading.
+    const fn from_outward(dir: Dir) -> Edge {
+        match dir {
+            Dir::Up => Edge::Top,
+            Dir::Down => Edge::Bottom,
+            Dir::Left => Edge::Left,
+            Dir::Right => Edge::Right,
+        }
+    }
 }
 
 /// A quarter-turn rotation applied to headings/positions when crossing an edge.
@@ -111,16 +214,51 @@ impl Rotation {
     /// The identity rotation.
     pub const IDENTITY: Rotation = Rotation::R0;
 
-    /// Compose two rotations (apply `self` then `other`).
-    #[must_use]
-    pub const fn compose(self, _other: Rotation) -> Rotation {
-        panic!("Phase 1 green: rotation composition")
+    /// Quarter-turn count (0..=3), counter-clockwise.
+    const fn turns(self) -> u8 {
+        match self {
+            Rotation::R0 => 0,
+            Rotation::R90 => 1,
+            Rotation::R180 => 2,
+            Rotation::R270 => 3,
+        }
     }
 
-    /// Apply this rotation to a heading.
+    const fn from_turns(t: u8) -> Rotation {
+        match t & 3 {
+            0 => Rotation::R0,
+            1 => Rotation::R90,
+            2 => Rotation::R180,
+            _ => Rotation::R270,
+        }
+    }
+
+    /// Compose two rotations (apply `self` then `other`).
     #[must_use]
-    pub const fn apply(self, _dir: Dir) -> Dir {
-        panic!("Phase 1 green: rotation applied to a heading")
+    pub const fn compose(self, other: Rotation) -> Rotation {
+        Rotation::from_turns(self.turns() + other.turns())
+    }
+
+    /// Apply this rotation to a heading (counter-clockwise; see module docs).
+    #[must_use]
+    pub const fn apply(self, dir: Dir) -> Dir {
+        // One CCW quarter-turn with x→right, y→down:
+        // Right→Up→Left→Down→Right.
+        const fn ccw(d: Dir) -> Dir {
+            match d {
+                Dir::Right => Dir::Up,
+                Dir::Up => Dir::Left,
+                Dir::Left => Dir::Down,
+                Dir::Down => Dir::Right,
+            }
+        }
+        let mut d = dir;
+        let mut n = self.turns();
+        while n > 0 {
+            d = ccw(d);
+            n -= 1;
+        }
+        d
     }
 }
 
@@ -169,38 +307,265 @@ impl FacePos {
 /// Step one pixel in `dir`. Walking off an edge continues on the adjacent face
 /// with position **and** heading correctly rotated.
 #[must_use]
-pub fn step(_pos: FacePos, _dir: Dir) -> (FacePos, Dir) {
-    todo!("Phase 1 green: edge-aware step")
+pub fn step(pos: FacePos, dir: Dir) -> (FacePos, Dir) {
+    let x = i32::from(pos.x);
+    let y = i32::from(pos.y);
+    let (nx, ny) = match dir {
+        Dir::Right => (x + 1, y),
+        Dir::Left => (x - 1, y),
+        Dir::Down => (x, y + 1),
+        Dir::Up => (x, y - 1),
+    };
+    let max = i32::from(MAX_INDEX);
+    if (0..=max).contains(&nx) && (0..=max).contains(&ny) {
+        // Interior move: same face, same heading.
+        let (ix, iy) = (
+            u8::try_from(nx).expect("interior coord fits u8"),
+            u8::try_from(ny).expect("interior coord fits u8"),
+        );
+        let np = FacePos::new(pos.face, ix, iy).expect("interior coords are valid");
+        return (np, dir);
+    }
+
+    // We left the face across the edge bounded by `dir`.
+    let edge = Edge::from_outward(dir);
+    let (g, arrive_edge, rot) = neighbor(pos.face, edge);
+
+    // Map the on-edge coordinate (the one parallel to the edge) onto the new face.
+    // The crossing rotation `rot` maps source-face local frame to the destination
+    // frame, so apply it to the position offset relative to the face centre and to
+    // the heading.
+    let new_dir = rot.apply(dir);
+
+    // The parallel coordinate along the edge, expressed as a centred offset, is
+    // carried across and rotated. Recompute the destination pixel from the arrival
+    // edge and the rotated parallel coordinate.
+    //
+    // Centre-relative offset on the source face of the pixel we stepped *from*.
+    let (cx, cy) = (
+        f32::from(pos.x) - CENTER_OFFSET,
+        f32::from(pos.y) - CENTER_OFFSET,
+    );
+    // Rotate the offset by the same CCW rotation as the heading.
+    let (rx, ry) = rotate_offset(rot, cx, cy);
+    // On the destination face, place the pixel just inside the arrival edge,
+    // preserving the rotated parallel coordinate.
+    let (dx, dy) = place_on_edge(arrive_edge, rx, ry);
+    let np = FacePos::new(g, dx, dy).expect("edge crossing yields valid coords");
+    (np, new_dir)
+}
+
+/// Rotate a centre-relative pixel offset `(x, y)` by `rot` (CCW, matching
+/// [`Rotation::apply`]) and return the rounded integer offsets.
+fn rotate_offset(rot: Rotation, x: f32, y: f32) -> (f32, f32) {
+    // CCW quarter-turn in screen coords (x right, y down): (x,y) -> (y, -x).
+    let mut rx = x;
+    let mut ry = y;
+    for _ in 0..rot.turns() {
+        let (px, py) = (rx, ry);
+        rx = py;
+        ry = -px;
+    }
+    (rx, ry)
+}
+
+/// Given the arrival edge on the destination face and a rotated centre-relative
+/// offset, return the pixel `(x, y)` just inside that edge.
+fn place_on_edge(edge: Edge, off_x: f32, off_y: f32) -> (u8, u8) {
+    let to_idx = |v: f32| -> u8 { round_clamp_index(v + CENTER_OFFSET) };
+    match edge {
+        // Arriving across the top edge: y = 0, keep parallel x.
+        Edge::Top => (to_idx(off_x), 0),
+        // Arriving across the bottom edge: y = 63.
+        Edge::Bottom => (to_idx(off_x), MAX_INDEX),
+        // Arriving across the left edge: x = 0, keep parallel y.
+        Edge::Left => (0, to_idx(off_y)),
+        // Arriving across the right edge: x = 63.
+        Edge::Right => (MAX_INDEX, to_idx(off_y)),
+    }
+}
+
+/// Convert an integral float in `0.0..=MAX_INDEX` to a `u8` pixel index.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "value is rounded and bounds-checked to 0..=63 before the cast"
+)]
+fn index_from_f32(r: f32) -> u8 {
+    debug_assert!((0.0..=f32::from(MAX_INDEX)).contains(&r) && r.fract() == 0.0);
+    r as u8
+}
+
+/// Round a float coordinate to the nearest integer pixel index, or `None` if the
+/// value lies outside the face extent `0..=MAX_INDEX`.
+fn round_index(v: f32) -> Option<u8> {
+    let r = v.round();
+    if (0.0..=f32::from(MAX_INDEX)).contains(&r) {
+        Some(index_from_f32(r))
+    } else {
+        None
+    }
+}
+
+/// Like [`round_index`] but clamps out-of-range values onto the nearest edge.
+fn round_clamp_index(v: f32) -> u8 {
+    index_from_f32(v.round().clamp(0.0, f32::from(MAX_INDEX)))
 }
 
 /// The neighbouring face across `edge`, the edge it arrives on, and the rotation
 /// applied when crossing.
 #[must_use]
-pub fn neighbor(_face: Face, _edge: Edge) -> (Face, Edge, Rotation) {
-    todo!("Phase 1 green: face adjacency table")
+pub fn neighbor(face: Face, edge: Edge) -> (Face, Edge, Rotation) {
+    // Derive the adjacency from the world frames so it is correct by construction
+    // and reciprocal. Leaving `face` across `edge` means heading in the outward
+    // world direction `w`; the destination face is the one whose outward normal is
+    // `w`. On the destination, the arrival edge is the one whose outward heading is
+    // `-w` (you enter heading into the face), and the rotation is the CCW
+    // quarter-turn that maps the source frame onto the destination frame.
+    let out_dir = edge.outward();
+    let w = out_dir.world(face); // world direction we travel while crossing
+    let (_, _, src_n) = face.frame();
+
+    // Destination face: outward normal equals the travel direction `w` (we step
+    // around the cube edge onto the face that fronts that direction).
+    let g = face_with_normal(w);
+
+    // After crossing, travel continues along the destination surface, turning away
+    // from the source plane: the new heading's world direction is `-src_n` (into
+    // the destination, away from the shared edge).
+    let new_world = -src_n;
+    let new_local = world_dir_in_face(g, new_world);
+    // We enter through the edge facing back toward the source, i.e. opposite the
+    // inward heading.
+    let arrive_edge = Edge::from_outward(new_local.opposite());
+
+    // Rotation: number of CCW quarter-turns mapping the source heading `out_dir`
+    // (local on `face`) to the new local heading on `g`.
+    let rot = rotation_between(out_dir, new_local);
+    (g, arrive_edge, rot)
+}
+
+/// The face whose outward normal is the given (axis-aligned, unit) world vector.
+fn face_with_normal(n: Vec3) -> Face {
+    Face::ALL
+        .into_iter()
+        .find(|f| {
+            let (_, _, fn_) = f.frame();
+            fn_.dot(n) > 0.5
+        })
+        .expect("axis-aligned normal matches a face")
+}
+
+/// Express an axis-aligned world heading as a local [`Dir`] on `face`.
+fn world_dir_in_face(face: Face, w: Vec3) -> Dir {
+    let (r, d, _) = face.frame();
+    if r.dot(w) > 0.5 {
+        Dir::Right
+    } else if r.dot(w) < -0.5 {
+        Dir::Left
+    } else if d.dot(w) > 0.5 {
+        Dir::Down
+    } else {
+        Dir::Up
+    }
+}
+
+/// The CCW rotation that maps heading `from` onto heading `to`.
+fn rotation_between(from: Dir, to: Dir) -> Rotation {
+    for t in 0u8..4 {
+        if Rotation::from_turns(t).apply(from) == to {
+            return Rotation::from_turns(t);
+        }
+    }
+    Rotation::R0
 }
 
 /// Map a face position to its pixel in the 384×64 strip.
 #[must_use]
-pub fn to_strip(_pos: FacePos) -> Point {
-    todo!("Phase 1 green: face → strip mapping")
+pub fn to_strip(pos: FacePos) -> Point {
+    Point::new(pos.face.strip_band() * 64 + i32::from(pos.x), i32::from(pos.y))
 }
 
 /// Map a face position to a point on the cube surface in ℝ³.
 #[must_use]
-pub fn to_world(_pos: FacePos) -> Vec3 {
-    todo!("Phase 1 green: face → world projection")
+pub fn to_world(pos: FacePos) -> Vec3 {
+    let (right, down, outward) = pos.face.frame();
+    let u = f32::from(pos.x) - CENTER_OFFSET;
+    let v = f32::from(pos.y) - CENTER_OFFSET;
+    outward * HALF + right * u + down * v
 }
 
 /// Project a world point onto the nearest surface pixel, or `None` if it is not
 /// on (or near) the cube surface.
 #[must_use]
-pub fn from_world(_p: Vec3) -> Option<FacePos> {
-    todo!("Phase 1 green: world → face projection")
+pub fn from_world(p: Vec3) -> Option<FacePos> {
+    if !is_on_surface(p) {
+        return None;
+    }
+    // Pick the face whose plane the point is closest to: the dominant axis and
+    // sign select the outward normal.
+    let face = face_with_normal(dominant_axis(p));
+    let (right, down, _) = face.frame();
+    // In-plane coordinates via projection onto the face's right/down axes.
+    let u = right.dot(p);
+    let v = down.dot(p);
+    let xi = round_index(u + CENTER_OFFSET)?;
+    let yi = round_index(v + CENTER_OFFSET)?;
+    FacePos::new(face, xi, yi)
+}
+
+/// The unit world vector along the dominant axis of `p` (largest `|component|`).
+fn dominant_axis(p: Vec3) -> Vec3 {
+    let a = [p.x.abs(), p.y.abs(), p.z.abs()];
+    if a[0] >= a[1] && a[0] >= a[2] {
+        Vec3::new(p.x.signum(), 0.0, 0.0)
+    } else if a[1] >= a[2] {
+        Vec3::new(0.0, p.y.signum(), 0.0)
+    } else {
+        Vec3::new(0.0, 0.0, p.z.signum())
+    }
 }
 
 /// Whether a world point lies on the cube surface.
+///
+/// A point is on the shell when its dominant coordinate sits on a face plane
+/// (`|coord| ≈ HALF`) and the two in-plane coordinates lie within the face
+/// extent (`|coord| ≤ HALF`), within a small epsilon.
 #[must_use]
-pub fn is_on_surface(_p: Vec3) -> bool {
-    todo!("Phase 1 green: surface test")
+pub fn is_on_surface(p: Vec3) -> bool {
+    const EPS: f32 = 1e-3;
+    let coords = [p.x, p.y, p.z];
+    let max_abs = coords.iter().fold(0.0f32, |m, c| m.max(c.abs()));
+    // The dominant coordinate must reach a face plane.
+    if (max_abs - HALF).abs() > EPS {
+        return false;
+    }
+    // All coordinates must lie within the cube extent.
+    coords.iter().all(|c| c.abs() <= HALF + EPS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_have_inward_normal_cross_rd() {
+        // libcube: cross(right, down) is the INWARD normal, i.e. -outward.
+        for face in Face::ALL {
+            let (right, down, outward) = face.frame();
+            let cross = right.cross(down);
+            assert!(
+                (cross + outward).length() < 1e-5,
+                "face {face:?}: cross(r,d) != -n"
+            );
+        }
+    }
+
+    #[test]
+    fn rotate_offset_matches_apply() {
+        // A unit offset rotated should track the heading rotation direction.
+        // Right heading offset (+x) under R90 -> Up (-y).
+        let (off_x, off_y) = rotate_offset(Rotation::R90, 1.0, 0.0);
+        assert!(off_x.abs() < 1e-5 && (off_y + 1.0).abs() < 1e-5);
+    }
 }
