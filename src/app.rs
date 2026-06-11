@@ -462,6 +462,42 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
 /// The public entry point used by `#[cubekit::main]`: pick the backend from the
 /// environment (cubekit-spec §4) and run the app. A backend the table selects but
 /// that isn't compiled in is a startup error naming the feature.
-pub fn run_app<A: App>(_info: AppInfo) -> anyhow::Result<()> {
-    todo!("Phase 11/12 green: select_backend from env, construct it, run_with_backend")
+pub fn run_app<A: App>(info: AppInfo) -> anyhow::Result<()> {
+    use crate::backend::{select_backend, BackendKind};
+
+    let backend_env = std::env::var("CUBE_BACKEND").ok();
+    let host = std::env::var("CUBE_HOST").ok();
+    let frame_host = std::env::var("CUBE_FRAME_HOST").ok();
+    let ctl_exists = std::path::Path::new("/run/cube/ctl").exists();
+
+    let kind = select_backend(
+        backend_env.as_deref(),
+        host.as_deref(),
+        frame_host.as_deref(),
+        ctl_exists,
+    )?;
+
+    match kind {
+        BackendKind::Fallback => {
+            #[cfg(feature = "fallback")]
+            {
+                let backend = crate::backend::fallback::FallbackBackend::new(info.display_name)?;
+                run_with_backend::<A, _>(info, backend)
+            }
+            #[cfg(not(feature = "fallback"))]
+            {
+                let _ = info;
+                anyhow::bail!(
+                    "the 'fallback' backend was selected but is not compiled in \
+                     (enable the 'fallback' feature)"
+                )
+            }
+        }
+        BackendKind::Local => anyhow::bail!(
+            "the 'local' backend is not yet implemented (Phase 2.1)"
+        ),
+        BackendKind::Remote => anyhow::bail!(
+            "the 'remote' backend is not yet implemented (Phase 2.2)"
+        ),
+    }
 }

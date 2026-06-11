@@ -20,8 +20,7 @@ pub mod runtime;
 pub mod topo;
 
 pub use app::{run_app, run_with_backend, App, AppInfo, Ctx, Frame};
-pub use cubekit_macros::{ParamEnum, Params};
-// `pub use cubekit_macros::main;` is added by Phase 11 green when the macro exists.
+pub use cubekit_macros::{main, ParamEnum, Params};
 
 /// Implementation details used by the derive macros. Not part of the public API.
 #[doc(hidden)]

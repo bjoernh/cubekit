@@ -1,0 +1,13 @@
+error[E0015]: cannot call non-const function `info` in constants
+  --> tests/ui/main_non_const_info.rs:24:1
+   |
+24 | #[cubekit::main(app = Foo)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: function `info` is not const
+  --> tests/ui/main_non_const_info.rs:25:1
+   |
+25 | fn info() -> cubekit::AppInfo {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: calls in constants are limited to constant functions, tuple structs and tuple variants
+   = note: this error originates in the attribute macro `cubekit::main` (in Nightly builds, run with -Z macro-backtrace for more info)

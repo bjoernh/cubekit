@@ -12,9 +12,76 @@ use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
 use syn::{
-    Data, DeriveInput, Expr, Fields, Ident, LitInt, LitStr, Type, parse_macro_input,
+    Data, DeriveInput, Expr, Fields, Ident, ItemFn, LitInt, LitStr, Token, Type, Path,
+    parse::{Parse, ParseStream},
+    parse_macro_input,
     spanned::Spanned,
 };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #[cubekit::main(app = Type)]
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// The attribute argument: `app = SomeType`.
+struct MainArgs {
+    app: Path,
+}
+
+impl Parse for MainArgs {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let key: Ident = input.parse()?;
+        if key != "app" {
+            return Err(syn::Error::new(key.span(), "expected `app = <Type>`"));
+        }
+        let _eq: Token![=] = input.parse()?;
+        let app: Path = input.parse()?;
+        Ok(MainArgs { app })
+    }
+}
+
+/// Generate `fn main()` for a cubekit app from a `const fn info() -> AppInfo`.
+///
+/// Usage: `#[cubekit::main(app = MyApp)]` on `const fn info() -> cubekit::AppInfo`.
+///
+/// The `info` fn MUST be `const`: the expansion evaluates it in const context
+/// (`const _CUBEKIT_INFO: AppInfo = info();`), so a non-`const` `info` fails to
+/// compile. Emission (`--cubekit-emit-*`) is handled before `run_app`, so those
+/// flags exit before any backend/runtime/app construction (the §9.4 ordering
+/// guarantee).
+#[proc_macro_attribute]
+pub fn main(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let args = parse_macro_input!(attr as MainArgs);
+    let info_fn = parse_macro_input!(item as ItemFn);
+    expand_main(&args, &info_fn).into()
+}
+
+fn expand_main(args: &MainArgs, info_fn: &ItemFn) -> TokenStream2 {
+    let app = &args.app;
+    let info_ident = &info_fn.sig.ident;
+
+    quote! {
+        // Keep the original `info` function in the output.
+        #info_fn
+
+        // Force `info` to be evaluable in const context: a non-`const fn info`
+        // makes this line a compile error (the §11 const-ness requirement).
+        const _CUBEKIT_INFO: ::cubekit::AppInfo = #info_ident();
+
+        fn main() {
+            let info = #info_ident();
+            if ::cubekit::emit::run_emit_if_requested::<
+                <#app as ::cubekit::App>::Params,
+            >(&info)
+            {
+                return;
+            }
+            if let Err(e) = ::cubekit::run_app::<#app>(info) {
+                eprintln!("{e:?}");
+                ::std::process::exit(1);
+            }
+        }
+    }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ParamEnum
