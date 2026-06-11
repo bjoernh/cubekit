@@ -83,11 +83,19 @@ impl DrawTarget for Strip {
     type Color = Rgb565;
     type Error = core::convert::Infallible;
 
-    fn draw_iter<I>(&mut self, _pixels: I) -> Result<(), Self::Error>
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
-        todo!("Phase 3 green: write in-bounds pixels into buf")
+        for Pixel(point, color) in pixels {
+            if let (Ok(x), Ok(y)) = (u32::try_from(point.x), u32::try_from(point.y))
+                && x < STRIP_WIDTH
+                && y < STRIP_HEIGHT
+            {
+                self.buf[(y * STRIP_WIDTH + x) as usize] = color;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -117,10 +125,18 @@ impl DrawTarget for FaceView<'_> {
     type Color = Rgb565;
     type Error = core::convert::Infallible;
 
-    fn draw_iter<I>(&mut self, _pixels: I) -> Result<(), Self::Error>
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
-        todo!("Phase 3 green: translate by origin, clip to 64x64, write into strip")
+        let face_size = i32::from(crate::topo::FACE_SIZE);
+        let translated = pixels.into_iter().filter_map(|Pixel(point, color)| {
+            if (0..face_size).contains(&point.x) && (0..face_size).contains(&point.y) {
+                Some(Pixel(point + self.origin, color))
+            } else {
+                None
+            }
+        });
+        self.strip.draw_iter(translated)
     }
 }

@@ -120,7 +120,26 @@ impl ToastQueue {
     /// Advance to time `now`: drop the visible toast if it has expired, choose the
     /// highest-priority remaining toast as visible (marking its start at `now` if
     /// not already started), and return it. Returns `None` when nothing is queued.
-    pub fn update(&mut self, _now: Duration) -> Option<&Toast> {
-        todo!("Phase 3 green: pick highest-priority, mark start, expire by duration")
+    pub fn update(&mut self, now: Duration) -> Option<&Toast> {
+        // Drop the currently visible toast if its display duration has elapsed.
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|e| e.started.is_some_and(|started| now >= started + e.toast.duration))
+        {
+            self.entries.remove(pos);
+        }
+
+        // Pick the highest-priority remaining toast (ties broken by insertion
+        // order, i.e. the first one found).
+        let top_priority = self.entries.iter().map(|e| e.toast.priority).max()?;
+        let best = self
+            .entries
+            .iter_mut()
+            .find(|e| e.toast.priority == top_priority)?;
+        if best.started.is_none() {
+            best.started = Some(now);
+        }
+        Some(&best.toast)
     }
 }

@@ -19,11 +19,11 @@ should always reflect the current state of the workspace's test suite.
 | §5.1 | Anatomy of a loop iteration | | TODO |
 | §5.2 | Pacing | | TODO |
 | §5.3 | Latency and load accessors | | TODO |
-| §6.1 | Surfaces and embedded-graphics | | TODO |
+| §6.1 | Surfaces and embedded-graphics | `tests/render.rs` (Strip/FaceView DrawTarget, clip, FaceView↔to_strip consistency) | DONE |
 | §6.2 | Cube topology (the game layer) | `tests/topo.rs` (reversibility, totality, strip bijection, world roundtrip, axis orientation, rotation algebra, adjacency reciprocity) + inline unit tests in `src/topo.rs` | DONE |
 | §6.3 | The 3D surface layer (the animation layer) | | TODO |
-| §6.4 | Color utilities | | TODO |
-| §6.5 | Toasts (in-app notifications) | | TODO |
+| §6.4 | Color utilities | `tests/render.rs` (hsv primaries/wrap/clamp, lerp endpoints/clamp, Palette::sample) | DONE |
+| §6.5 | Toasts (in-app notifications) | `tests/render.rs` (priority order, one-visible, expiry-from-first-display) | DONE |
 | §7 | Async model (embedded tokio) | | TODO |
 | §8.1 | Joystick / controller | | TODO |
 | §8.2 | IMU | | TODO |
