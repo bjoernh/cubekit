@@ -7,6 +7,7 @@
 //!
 //! This crate is currently a scaffold; functional modules are added in later phases.
 
+pub mod params;
 pub mod topo;
 
 #[cfg(test)]
