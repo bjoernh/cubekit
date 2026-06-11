@@ -101,4 +101,11 @@ pub trait Backend {
     /// Block until the next frame is due (running) or a wake-up arrives (paused).
     /// `fps` is the current target rate; `running` is the current run state.
     fn wait_next(&mut self, fps: f32, running: bool);
+
+    /// Whether the SDK should host the fallback admin socket (§4.3, §10) for this
+    /// backend. The fallback (window) backend returns `true` so `cubectl`/MIDI can
+    /// tweak params with no `cubed`; local/remote rely on `cubed`'s control plane.
+    fn wants_admin_socket(&self) -> bool {
+        false
+    }
 }
