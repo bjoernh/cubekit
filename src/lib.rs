@@ -9,6 +9,7 @@
 
 pub mod params;
 pub mod render;
+pub mod runtime;
 pub mod topo;
 
 pub use cubekit_macros::{ParamEnum, Params};
