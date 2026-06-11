@@ -9,6 +9,7 @@
 
 pub mod params;
 pub mod render;
+pub mod run;
 pub mod runtime;
 pub mod topo;
 
