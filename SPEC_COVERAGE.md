@@ -1,0 +1,40 @@
+# Spec coverage
+
+Audit trail mapping `cubekit-spec-v1.md` normative sections to the tests that
+exercise them. Each implementation phase appends/updates the rows for the
+sections it covers, filling in `Test(s)` and flipping `Status` from `TODO` to
+`DONE` (or `PARTIAL`/`DEFERRED` with a note) as coverage lands. This table
+should always reflect the current state of the workspace's test suite.
+
+| Spec § | Topic | Test(s) | Status |
+|---|---|---|---|
+| §3.1 | The `App` trait | | TODO |
+| §3.2 | Lifecycle mapping and guarantees | | TODO |
+| §3.3 | Startup phases | | TODO |
+| §3.4 | Error model | | TODO |
+| §3.5 | Protocol compatibility: v6 only | | TODO |
+| §4.1 | Local backend (production, on-cube, supervised) | | TODO |
+| §4.2 | Remote backend (dev, LAN) | | TODO |
+| §4.3 | Fallback backend (dev, no cubed/DRM/Pi) | | TODO |
+| §5.1 | Anatomy of a loop iteration | | TODO |
+| §5.2 | Pacing | | TODO |
+| §5.3 | Latency and load accessors | | TODO |
+| §6.1 | Surfaces and embedded-graphics | | TODO |
+| §6.2 | Cube topology (the game layer) | | TODO |
+| §6.3 | The 3D surface layer (the animation layer) | | TODO |
+| §6.4 | Color utilities | | TODO |
+| §6.5 | Toasts (in-app notifications) | | TODO |
+| §7 | Async model (embedded tokio) | | TODO |
+| §8.1 | Joystick / controller | | TODO |
+| §8.2 | IMU | | TODO |
+| §8.3 | Audio | | TODO |
+| §9.1 | Parameters: the derive | | TODO |
+| §9.2 | Parameters: runtime semantics | | TODO |
+| §9.3 | Persistence | | TODO |
+| §9.4 | Schema, manifest, and unit-drop-in emission | | TODO |
+| §10 | The fallback admin socket | | TODO |
+| §11 | Crate layout, dependencies, packaging | | TODO |
+| §13 K1 | Fallback loop acceptance | | TODO |
+| §13 K2 | Local on vkms/Pi acceptance | | TODO |
+| §13 K3 | Remote acceptance | | TODO |
+| §13 K4 | Lifecycle against cubed v6 acceptance | | TODO |
