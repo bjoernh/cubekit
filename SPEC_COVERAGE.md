@@ -8,7 +8,7 @@ should always reflect the current state of the workspace's test suite.
 
 | Spec § | Topic | Test(s) | Status |
 |---|---|---|---|
-| §3.1 | The `App` trait + AppInfo | `tests/loop_drive.rs` (App impl drives the loop) | DONE |
+| §3.1 | App trait + AppInfo + cubekit::main | `tests/loop_drive.rs` (App drives loop); `tests/ui/main_non_const_info` (macro requires const info); emit before run_app | DONE |
 | §3.2 | Lifecycle mapping and guarantees | `tests/run.rs` (priming F1, focus/power pause-resume edges, both-causes->one pause F2, power-only-wake no snapshot F5, pause-before-stop, alternation proptest) | DONE |
 | §3.3 | Startup phases | `tests/loop_drive.rs` (param bring-up -> init -> priming loop order) | DONE |
 | §3.4 | Error model | | TODO |
