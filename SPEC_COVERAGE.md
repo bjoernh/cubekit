@@ -32,7 +32,7 @@ should always reflect the current state of the workspace's test suite.
 | §9.2 | Parameters: runtime semantics | `tests/params.rs` (`ParamStore` arc-swap snapshot, seq monotonicity, atomic set/set_many/replace = preset.load atomicity) | DONE |
 | §9.3 | Persistence | `tests/persistence.rs` (XDG paths, schema-default fallback, save/load roundtrip, flock mutual exclusion, paused-time debounce idle-flush + forced flush on stop) | DONE |
 | §9.4 | Schema, manifest, and unit-drop-in emission | | TODO |
-| §10 | The fallback admin socket | | TODO |
+| §10 | The fallback admin socket | `tests/adminsock.rs` (hello/describe/get/set roundtrip, error-code parity ETYPE/EREADONLY/ENOKEY, subscribe->param.changed, preset save/list/load/delete, EUNKNOWN) | DONE |
 | §11 | Crate layout, dependencies, packaging | | TODO |
 | §13 K1 | Fallback loop acceptance | | TODO |
 | §13 K2 | Local on vkms/Pi acceptance | | TODO |

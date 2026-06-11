@@ -483,6 +483,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arc-swap",
+ "chrono",
  "cpal",
  "cube-config",
  "cube-presets",
