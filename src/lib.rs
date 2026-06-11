@@ -9,6 +9,7 @@
 
 pub mod input;
 pub mod params;
+pub mod persistence;
 pub mod render;
 pub mod run;
 pub mod runtime;
