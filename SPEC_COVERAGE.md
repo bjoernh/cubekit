@@ -21,7 +21,7 @@ should always reflect the current state of the workspace's test suite.
 | §5.3 | Latency and load accessors | | TODO |
 | §6.1 | Surfaces and embedded-graphics | `tests/render.rs` (Strip/FaceView DrawTarget, clip, FaceView↔to_strip consistency) | DONE |
 | §6.2 | Cube topology (the game layer) | `tests/topo.rs` (reversibility, totality, strip bijection, world roundtrip, axis orientation, rotation algebra, adjacency reciprocity) + inline unit tests in `src/topo.rs` | DONE |
-| §6.3 | The 3D surface layer (the animation layer) | | TODO |
+| §6.3 | The 3D surface layer (the animation layer) | `tests/render3d.rs` (set_pixel_3d nearest, splat_weights energy=1 incl. edge-straddle across 2 faces, splat_3d energy-preserving deposit, line endpoints, Particles semi-implicit determinism) + `topo::project_to_surface` unit test | DONE |
 | §6.4 | Color utilities | `tests/render.rs` (hsv primaries/wrap/clamp, lerp endpoints/clamp, Palette::sample) | DONE |
 | §6.5 | Toasts (in-app notifications) | `tests/render.rs` (priority order, one-visible, expiry-from-first-display) | DONE |
 | §7 | Async model (embedded tokio) | | TODO |

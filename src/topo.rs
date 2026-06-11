@@ -495,11 +495,30 @@ pub fn to_world(pos: FacePos) -> Vec3 {
     outward * HALF + right * u + down * v
 }
 
-/// Project a world point onto the nearest surface pixel, or `None` if it is not
-/// on (or near) the cube surface.
+/// Project a world point onto the cube surface, returning the nearest face and
+/// **fractional** local coordinates in `0.0..=63.0` — the inverse of
+/// [`to_world`] extended to non-integer positions.
+///
+/// The face is the one whose plane the point is nearest (the dominant axis of
+/// `p`); the in-plane coordinates are recovered by projecting onto that face's
+/// `right`/`down` axes and undoing the centre offset. Returns `None` if `p` is
+/// not on (or near) the surface shell.
+///
+/// This is the geometric primitive behind both [`from_world`] (which rounds the
+/// result to a pixel centre) and the anti-aliased surface splat.
 #[must_use]
-pub fn from_world(p: Vec3) -> Option<FacePos> {
-    if !is_on_surface(p) {
+pub fn project_to_surface(p: Vec3) -> Option<(Face, f32, f32)> {
+    // Tolerance for "near the shell". Looser than [`is_on_surface`] so points
+    // straddling an edge — whose dominant coordinate dips slightly below `HALF`
+    // (e.g. the midpoint between two adjacent-face pixels) — still project. The
+    // in-plane bounds are checked by the caller (rounding / bilinear taps),
+    // which clamp or edge-walk fractional coordinates back onto the surface.
+    const SHELL_TOL: f32 = 1.0;
+    let coords = [p.x, p.y, p.z];
+    let max_abs = coords.iter().fold(0.0f32, |m, c| m.max(c.abs()));
+    // The dominant coordinate must reach (close to) a face plane, and the point
+    // must lie within the cube extent on every axis.
+    if (max_abs - HALF).abs() > SHELL_TOL || coords.iter().any(|c| c.abs() > HALF + SHELL_TOL) {
         return None;
     }
     // Pick the face whose plane the point is closest to: the dominant axis and
@@ -507,10 +526,18 @@ pub fn from_world(p: Vec3) -> Option<FacePos> {
     let face = face_with_normal(dominant_axis(p));
     let (right, down, _) = face.frame();
     // In-plane coordinates via projection onto the face's right/down axes.
-    let u = right.dot(p);
-    let v = down.dot(p);
-    let xi = round_index(u + CENTER_OFFSET)?;
-    let yi = round_index(v + CENTER_OFFSET)?;
+    let fx = right.dot(p) + CENTER_OFFSET;
+    let fy = down.dot(p) + CENTER_OFFSET;
+    Some((face, fx, fy))
+}
+
+/// Project a world point onto the nearest surface pixel, or `None` if it is not
+/// on (or near) the cube surface.
+#[must_use]
+pub fn from_world(p: Vec3) -> Option<FacePos> {
+    let (face, fx, fy) = project_to_surface(p)?;
+    let xi = round_index(fx)?;
+    let yi = round_index(fy)?;
     FacePos::new(face, xi, yi)
 }
 
@@ -558,6 +585,21 @@ mod tests {
                 (cross + outward).length() < 1e-5,
                 "face {face:?}: cross(r,d) != -n"
             );
+        }
+    }
+
+    #[test]
+    fn project_to_surface_recovers_fractional_coords() {
+        // The fractional projection of a pixel centre's world point recovers the
+        // exact integer face coordinates (within epsilon) on the right face.
+        for face in Face::ALL {
+            for &(x, y) in &[(0u8, 0u8), (31, 31), (63, 63), (12, 49)] {
+                let pos = FacePos::new(face, x, y).unwrap();
+                let (f, fx, fy) = project_to_surface(to_world(pos)).expect("on surface");
+                assert_eq!(f, face, "face mismatch for {face:?} ({x},{y})");
+                assert!((fx - f32::from(x)).abs() < 1e-3, "fx {fx} != {x}");
+                assert!((fy - f32::from(y)).abs() < 1e-3, "fy {fy} != {y}");
+            }
         }
     }
 
