@@ -1,0 +1,460 @@
+//! The app model — `App`, `AppInfo`, `Ctx`, `Frame` — and the backend-agnostic
+//! main loop (`run_with_backend`) that wires them to a [`Backend`] (cubekit-spec
+//! §3, §5, §6.1).
+//!
+//! `AppInfo` mirrors `manifest.toml` field for field (§3.1). The loop is the
+//! integration keystone: it owns the [`crate::runtime::Runtime`], drives the
+//! [`crate::run::RunState`] machine from backend [`Event`]s, fires the lifecycle
+//! hooks on the running ⇄ paused edges, produces and presents frames while
+//! running, and tears the runtime down within a bounded budget on stop (§3.2).
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::backend::Backend;
+use crate::input::Joystick;
+use crate::params::{ParamStore, Params};
+use crate::persistence;
+use crate::render::space;
+use crate::render::{FaceView, Strip, Toast, ToastQueue};
+use crate::run::{clamp_dt, should_produce_frame, Action, RunState};
+use crate::runtime::{
+    EventDrain, EventSender, LifecycleState, PauseCauses, Resource, Runtime, Task,
+};
+use crate::topo::Face;
+
+use embedded_graphics::pixelcolor::Rgb565;
+use glam::Vec3;
+
+/// The app category, mirroring `manifest.toml` `[app] category`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Category {
+    /// A non-interactive animation.
+    #[default]
+    Animation,
+    /// An interactive game.
+    Game,
+    /// An informational display / dashboard.
+    Info,
+}
+
+/// A required input device (manifest `[requires] inputs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// A joystick / controller.
+    Joystick,
+}
+
+/// A required sensor (manifest `[requires] sensors`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sensor {
+    /// The inertial measurement unit (gravity / orientation).
+    Imu,
+}
+
+/// The capability requirements declared by an app (manifest `[requires]`).
+///
+/// Const-constructible with empty slices so `AppInfo` literals stay `const`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Requires {
+    /// Required input devices.
+    pub inputs: &'static [Input],
+    /// Required sensors.
+    pub sensors: &'static [Sensor],
+    /// Whether the app needs network access (manifest `[requires] network`).
+    pub network: bool,
+}
+
+impl Requires {
+    /// An empty requirement set (no inputs, no sensors, no network).
+    #[must_use]
+    pub const fn none() -> Self {
+        Self { inputs: &[], sensors: &[], network: false }
+    }
+}
+
+impl Default for Requires {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+/// App metadata, mirroring `manifest.toml` (cubekit-spec §3.1). Built as a
+/// `const` literal via [`AppInfo::defaults`] for the fields you don't override.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppInfo {
+    /// The app's stable id (`manifest.toml` `[app] name`), used for config paths.
+    pub name: &'static str,
+    /// Human-readable name (`[app] display_name`).
+    pub display_name: &'static str,
+    /// Crate version (`[app] version`).
+    pub version: &'static str,
+    /// App category.
+    pub category: Category,
+    /// Whether the app permits idle blanking (manifest `[power] idle_blank`).
+    pub idle_blank: bool,
+    /// Capability requirements (`[requires]`).
+    pub requires: Requires,
+    /// Target frame rate (frames per second).
+    pub fps: f32,
+}
+
+impl AppInfo {
+    /// The default `AppInfo`, usable in `const` context (`Default::default` is
+    /// not `const`): empty names, version `"0.0.0"`, `Animation`, no idle-blank,
+    /// no requirements, 30 fps.
+    #[must_use]
+    pub const fn defaults() -> Self {
+        Self {
+            name: "",
+            display_name: "",
+            version: "0.0.0",
+            category: Category::Animation,
+            idle_blank: false,
+            requires: Requires::none(),
+            fps: 30.0,
+        }
+    }
+}
+
+impl Default for AppInfo {
+    fn default() -> Self {
+        Self::defaults()
+    }
+}
+
+/// A cubekit application (cubekit-spec §3.1).
+///
+/// `init` is the only fallible hook; `frame` runs every frame while running;
+/// `on_pause` / `on_resume` / `on_stop` fire on the lifecycle edges and default
+/// to no-ops.
+pub trait App: Sized {
+    /// The app's parameter set (derived via `#[derive(Params)]`).
+    type Params: Params;
+
+    /// Once, before the first frame. Allocate state, spawn tasks, load assets.
+    fn init(ctx: &mut Ctx<Self::Params>) -> anyhow::Result<Self>;
+
+    /// Every frame while running (presentable ∧ power-active, §3.2).
+    fn frame(&mut self, f: &mut Frame<Self::Params>);
+
+    /// The first pause cause appeared (running → paused). Default: no-op.
+    fn on_pause(&mut self, _ctx: &mut Ctx<Self::Params>, _causes: PauseCauses) {}
+
+    /// The last pause cause cleared (paused → running). Default: no-op.
+    fn on_resume(&mut self, _ctx: &mut Ctx<Self::Params>) {}
+
+    /// Shutdown initiated. Hard budget: milliseconds. Default: no-op.
+    fn on_stop(&mut self, _ctx: &mut Ctx<Self::Params>) {}
+}
+
+/// The persistent app context, available in `init` and the lifecycle hooks
+/// (cubekit-spec §3.1, §5.3, §7). Holds runtime access, the parameter store, the
+/// current pause causes, and the fps target.
+pub struct Ctx<P: Params> {
+    runtime: Runtime,
+    store: Arc<ParamStore<P>>,
+    pause_causes: PauseCauses,
+    fps: f32,
+}
+
+impl<P: Params> Ctx<P> {
+    /// Spawn a one-shot async task. Poll the returned [`Task`] from a later frame.
+    pub fn spawn<F>(&self, fut: F) -> Task<F::Output>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        self.runtime.spawn(fut)
+    }
+
+    /// Spawn CPU-heavy blocking work on the runtime's blocking pool.
+    pub fn spawn_blocking<F, T>(&self, f: F) -> Task<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        self.runtime.spawn_blocking(f)
+    }
+
+    /// A recurring fetch that publishes its latest success as a snapshot.
+    pub fn resource<T, F, Fut>(
+        &self,
+        interval: Duration,
+        paused_interval: Option<Duration>,
+        factory: F,
+    ) -> Resource<T>
+    where
+        T: Send + Sync + 'static,
+        F: Fn() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = anyhow::Result<T>> + Send + 'static,
+    {
+        self.runtime.resource(interval, paused_interval, factory)
+    }
+
+    /// A resource fed by an async stream; each item replaces the latest value.
+    pub fn resource_from_stream<T, S>(&self, stream: S) -> Resource<T>
+    where
+        T: Send + Sync + 'static,
+        S: futures_core::Stream<Item = T> + Send + 'static,
+    {
+        self.runtime.resource_from_stream(stream)
+    }
+
+    /// An in-order event channel: send from tasks, drain from frames.
+    pub fn events<T: Send + 'static>(&self) -> (EventSender<T>, EventDrain<T>) {
+        self.runtime.events()
+    }
+
+    /// A watch receiver of the lifecycle state for long-lived tasks (§7.2).
+    #[must_use]
+    pub fn lifecycle_watch(&self) -> tokio::sync::watch::Receiver<LifecycleState> {
+        self.runtime.lifecycle_watch()
+    }
+
+    /// The current pause causes (§5.3). Meaningful chiefly inside `on_pause`.
+    #[must_use]
+    pub fn pause_causes(&self) -> PauseCauses {
+        self.pause_causes
+    }
+
+    /// Set the target frame rate (§5.2).
+    pub fn set_fps(&mut self, fps: f32) {
+        self.fps = fps;
+    }
+
+    /// The parameter store (for tasks that read/write parameters).
+    #[must_use]
+    pub fn params(&self) -> &Arc<ParamStore<P>> {
+        &self.store
+    }
+}
+
+/// Rolling video-latency statistics (cubekit-spec §5.3). Placeholder values in
+/// Phase 9; populated per-backend later.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VideoLatency {
+    /// Rolling mean present→displayed latency.
+    pub mean: Duration,
+    /// Rolling-window maximum.
+    pub max: Duration,
+}
+
+/// The per-frame drawing and timing context (cubekit-spec §5–§6.1). Lives only
+/// for the duration of one `App::frame` call.
+#[allow(
+    clippy::struct_field_names,
+    reason = "`frame_index` mirrors the §5.2 accessor name, not the struct name"
+)]
+pub struct Frame<'a, P: Params> {
+    strip: &'a mut Strip,
+    params: Arc<P>,
+    input: &'a Joystick,
+    toasts: &'a mut ToastQueue,
+    dt: Duration,
+    dt_raw: Duration,
+    elapsed: Duration,
+    frame_index: u64,
+}
+
+impl<P: Params> Frame<'_, P> {
+    /// The current parameter snapshot.
+    #[must_use]
+    pub fn params(&self) -> &P {
+        &self.params
+    }
+
+    /// The whole 384×64 drawing surface.
+    pub fn strip(&mut self) -> &mut Strip {
+        self.strip
+    }
+
+    /// A correctly-oriented 64×64 view of one face (§6.1).
+    pub fn face(&mut self, face: Face) -> FaceView<'_> {
+        self.strip.face(face)
+    }
+
+    /// The raw strip pixel buffer for bulk effects (§6.1).
+    pub fn pixels_mut(&mut self) -> &mut [Rgb565] {
+        self.strip.pixels_mut()
+    }
+
+    /// The joystick state for this frame.
+    #[must_use]
+    pub fn input(&self) -> &Joystick {
+        self.input
+    }
+
+    /// Wall time since the previous frame, clamped (§5.2).
+    #[must_use]
+    pub fn dt(&self) -> Duration {
+        self.dt
+    }
+
+    /// The unclamped inter-frame delta (§5.2).
+    #[must_use]
+    pub fn dt_raw(&self) -> Duration {
+        self.dt_raw
+    }
+
+    /// Time since `init`.
+    #[must_use]
+    pub fn elapsed(&self) -> Duration {
+        self.elapsed
+    }
+
+    /// The frame counter since `init` (starts at 0).
+    #[must_use]
+    pub fn frame_index(&self) -> u64 {
+        self.frame_index
+    }
+
+    /// Set the single nearest surface pixel to `color` (§6.3).
+    pub fn set_pixel_3d(&mut self, p: Vec3, color: Rgb565) {
+        space::set_pixel_3d(self.strip, p, color);
+    }
+
+    /// Anti-aliased, energy-preserving additive splat at world point `p` (§6.3).
+    pub fn splat_3d(&mut self, p: Vec3, color: Rgb565, radius: f32) {
+        space::splat_3d(self.strip, p, color, radius);
+    }
+
+    /// Draw a 3D line between two world points on the surface (§6.3).
+    pub fn line_3d(&mut self, a: Vec3, b: Vec3, color: Rgb565) {
+        space::line_3d(self.strip, a, b, color);
+    }
+
+    /// Enqueue a toast (§6.5). It is composited after `frame` returns.
+    pub fn toast(&mut self, toast: Toast) {
+        self.toasts.push(toast);
+    }
+
+    /// Rolling present→displayed latency statistics (§5.3). Placeholder in
+    /// Phase 9 (a backend concern; TODO).
+    #[must_use]
+    pub fn video_latency(&self) -> VideoLatency {
+        VideoLatency::default()
+    }
+
+    /// Fraction of the frame budget used, rolling mean (§5.3). Placeholder in
+    /// Phase 9 (a backend concern; TODO).
+    #[must_use]
+    pub fn load(&self) -> f32 {
+        0.0
+    }
+}
+
+/// The frame period for a target `fps` (clamped to a sane minimum so a zero or
+/// negative fps cannot produce a zero / infinite period).
+fn frame_period(fps: f32) -> Duration {
+    let fps = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
+    Duration::from_secs_f32(1.0 / fps)
+}
+
+/// Run an [`App`] against a concrete [`Backend`] — the backend-agnostic main
+/// loop (cubekit-spec §3.2, §5.1).
+///
+/// The loop: wait for the backend's pacing, drain backend lifecycle events into
+/// the [`RunState`] machine and fire the resulting hooks, feed input into the
+/// [`Joystick`], then (while running and a frame is due) render a [`Frame`],
+/// composite toasts, and present. It terminates when the run state reaches
+/// `stopped`, tears the runtime down within a bounded budget, and returns.
+pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> anyhow::Result<()> {
+    // Phase 2–3 (startup): parameter bring-up from schema defaults ⊕ persisted
+    // config. Persistence *writer* wiring is optional in Phase 9.
+    let config_path = persistence::xdg_config_path(info.name);
+    let initial = persistence::load_params::<A::Params>(&config_path);
+    let store = Arc::new(ParamStore::new(initial));
+
+    let runtime = Runtime::new()?;
+
+    let mut ctx = Ctx {
+        runtime,
+        store: Arc::clone(&store),
+        pause_causes: PauseCauses::default(),
+        fps: info.fps,
+    };
+
+    // Phase 5: App::init.
+    let mut app = A::init(&mut ctx)?;
+
+    // Phase 6: the frame loop.
+    let mut state = RunState::new();
+    let mut joystick = Joystick::new(0.15);
+    let mut toasts = ToastQueue::new();
+    let mut strip = Strip::new();
+    let mut frame_index: u64 = 0;
+    let start = Instant::now();
+    let mut last_frame = start;
+
+    loop {
+        // a. Pacing: running gives the fps tick; paused parks until a wake-up.
+        backend.wait_next(ctx.fps, state.running());
+
+        // b. Drain lifecycle events → run-state edges → hooks.
+        for ev in backend.poll_events() {
+            for action in state.apply(ev) {
+                match action {
+                    Action::Pause(causes) => app.on_pause(&mut ctx, causes),
+                    // Snapshot application on resume is a backend concern; no-op
+                    // in Phase 9.
+                    Action::Resume { .. } => app.on_resume(&mut ctx),
+                    Action::Stop => app.on_stop(&mut ctx),
+                }
+            }
+        }
+        ctx.pause_causes = state.pause_causes();
+        ctx.runtime.set_lifecycle(state.lifecycle());
+
+        // c. Input: fold this iteration's raw events into the joystick.
+        joystick.begin_frame();
+        for raw in backend.poll_input() {
+            joystick.handle(raw);
+        }
+
+        // d. Latest parameter snapshot for this frame.
+        let snapshot = store.snapshot();
+
+        // e. Terminate once stop is final.
+        if state.stopped() {
+            break;
+        }
+
+        // f. Produce a frame only while running and due.
+        if should_produce_frame(state.running(), true) {
+            let now = Instant::now();
+            let dt_raw = now.duration_since(last_frame);
+            let dt = clamp_dt(dt_raw, frame_period(ctx.fps));
+            let elapsed = now.duration_since(start);
+
+            {
+                let mut frame = Frame {
+                    strip: &mut strip,
+                    params: Arc::new(snapshot.params.clone()),
+                    input: &joystick,
+                    toasts: &mut toasts,
+                    dt,
+                    dt_raw,
+                    elapsed,
+                    frame_index,
+                };
+                app.frame(&mut frame);
+            }
+
+            // Composite the toast queue over the rendered frame (§6.5). The
+            // overlay rendering itself is left to a later phase; advancing the
+            // queue here keeps the timing contract.
+            let _ = toasts.update(elapsed);
+
+            backend.present(&strip);
+            frame_index += 1;
+            last_frame = now;
+        }
+    }
+
+    // Phase shutdown: best-effort persistence flush, then bounded teardown.
+    let _ = persistence::save_params(&config_path, &store.snapshot().params);
+    ctx.runtime.shutdown_timeout(Duration::from_millis(300));
+
+    Ok(())
+}

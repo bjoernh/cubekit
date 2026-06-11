@@ -8,15 +8,15 @@ should always reflect the current state of the workspace's test suite.
 
 | Spec § | Topic | Test(s) | Status |
 |---|---|---|---|
-| §3.1 | The `App` trait | | TODO |
+| §3.1 | The `App` trait + AppInfo | `tests/loop_drive.rs` (App impl drives the loop) | DONE |
 | §3.2 | Lifecycle mapping and guarantees | `tests/run.rs` (priming F1, focus/power pause-resume edges, both-causes->one pause F2, power-only-wake no snapshot F5, pause-before-stop, alternation proptest) | DONE |
-| §3.3 | Startup phases | | TODO |
+| §3.3 | Startup phases | `tests/loop_drive.rs` (param bring-up -> init -> priming loop order) | DONE |
 | §3.4 | Error model | | TODO |
 | §3.5 | Protocol compatibility: v6 only | | TODO |
 | §4.1 | Local backend (production, on-cube, supervised) | | TODO |
 | §4.2 | Remote backend (dev, LAN) | | TODO |
-| §4.3 | Fallback backend (dev, no cubed/DRM/Pi) | | TODO |
-| §5.1 | Anatomy of a loop iteration | | TODO |
+| §4.3 | Fallback backend (dev, no cubed/DRM/Pi) | `src/backend/fallback.rs` (winit+softbuffer, F1/F2/F3, map_key); window smoke = Phase 12/xvfb. Selection: `tests/backend_select.rs` | DONE |
+| §5.1 | Anatomy of a loop iteration | `tests/loop_drive.rs` (always-drain, frame only when running, present, stop terminates) | DONE |
 | §5.2 | Pacing | `tests/run.rs` (clamp_dt ceiling, should_produce_frame) | DONE |
 | §5.3 | Latency and load accessors | | TODO |
 | §6.1 | Surfaces and embedded-graphics | `tests/render.rs` (Strip/FaceView DrawTarget, clip, FaceView↔to_strip consistency) | DONE |

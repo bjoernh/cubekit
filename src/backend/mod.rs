@@ -1,0 +1,104 @@
+//! Backends — the three transports (Local, Remote, Fallback) behind one
+//! [`Backend`] trait, plus the §4 selection table.
+//!
+//! Selection is explicit and ambiguity is fatal (cubekit-spec §4, deviation
+//! report A9 — refuse to guess). The trait is the seam the [`crate::app`] main
+//! loop drives: lifecycle events in, input in, frames out, pacing per iteration.
+
+#[cfg(feature = "fallback")]
+pub mod fallback;
+
+/// Which transport an app binary will use this run (cubekit-spec §4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendKind {
+    /// Production: on the Pi, supervised by `cubed` via `/run/cube/ctl`.
+    Local,
+    /// Dev: another machine on the LAN, control over a forwarded admin socket.
+    Remote,
+    /// Dev: a desktop window, no cubed / DRM / Pi.
+    Fallback,
+}
+
+/// A fatal backend-selection error: the environment is ambiguous or names an
+/// unknown backend (cubekit-spec §4). The message names the matched table row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigError(pub String);
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// Resolve the backend from the environment, per the cubekit-spec §4 table.
+///
+/// `backend` is `CUBE_BACKEND`, `host` is `CUBE_HOST`, `frame_host` is
+/// `CUBE_FRAME_HOST`, and `ctl_exists` is whether `/run/cube/ctl` exists.
+///
+/// An explicit `CUBE_BACKEND` always wins (an unknown value is fatal). When it
+/// is unset, both host vars set → Remote; both unset → Local if the control
+/// socket exists else Fallback; exactly one set → a `ConfigError` (A9: refuse to
+/// guess a half-specified remote config).
+pub fn select_backend(
+    backend: Option<&str>,
+    host: Option<&str>,
+    frame_host: Option<&str>,
+    ctl_exists: bool,
+) -> Result<BackendKind, ConfigError> {
+    match backend {
+        Some("local") => Ok(BackendKind::Local),
+        Some("remote") => Ok(BackendKind::Remote),
+        Some("fallback") => Ok(BackendKind::Fallback),
+        Some(other) => Err(ConfigError(format!(
+            "CUBE_BACKEND=\"{other}\" is not a known backend \
+             (expected one of: local, remote, fallback)"
+        ))),
+        None => match (host.is_some(), frame_host.is_some()) {
+            // Row: (unset) set set → Remote.
+            (true, true) => Ok(BackendKind::Remote),
+            // Row: (unset) unset unset → Local if /run/cube/ctl exists, else Fallback.
+            (false, false) => {
+                if ctl_exists {
+                    Ok(BackendKind::Local)
+                } else {
+                    Ok(BackendKind::Fallback)
+                }
+            }
+            // Row: (unset) set unset → ConfigError — refuse to guess.
+            (true, false) => Err(ConfigError(
+                "CUBE_HOST is set but CUBE_FRAME_HOST is not: a remote backend \
+                 needs both — refusing to guess (deviation A9)"
+                    .to_owned(),
+            )),
+            // Row: (unset) unset set → ConfigError.
+            (false, true) => Err(ConfigError(
+                "CUBE_FRAME_HOST is set but CUBE_HOST is not: a remote backend \
+                 needs both — refusing to guess (deviation A9)"
+                    .to_owned(),
+            )),
+        },
+    }
+}
+
+/// The transport seam the main loop drives (cubekit-spec §4, §5.1).
+///
+/// One iteration of the loop: [`wait_next`](Backend::wait_next) for pacing,
+/// drain lifecycle [`poll_events`](Backend::poll_events) and
+/// [`poll_input`](Backend::poll_input), then (while running)
+/// [`present`](Backend::present) a rendered strip.
+pub trait Backend {
+    /// Drain any pending lifecycle events (focus / power / stop / present-acks).
+    fn poll_events(&mut self) -> Vec<crate::run::Event>;
+
+    /// Drain any pending semantic input events for this iteration.
+    fn poll_input(&mut self) -> Vec<crate::input::RawEvent>;
+
+    /// Present a rendered strip (SEQPACKET present / UDP sendto / window blit).
+    fn present(&mut self, strip: &crate::render::Strip);
+
+    /// Block until the next frame is due (running) or a wake-up arrives (paused).
+    /// `fps` is the current target rate; `running` is the current run state.
+    fn wait_next(&mut self, fps: f32, running: bool);
+}
