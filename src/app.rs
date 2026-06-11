@@ -368,6 +368,24 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
 
     let runtime = Runtime::new()?;
 
+    // Phase 12 / K1 (§4.3, §10): in fallback mode there is no `cubed`, so the
+    // SDK itself hosts the admin socket against this app's `ParamStore`. Start
+    // it before the runtime moves into `Ctx` (its `&Runtime` borrow ends here);
+    // `_admin` is held for the whole loop and dropped (removing the socket
+    // file) only after the loop ends.
+    let _admin = if backend.wants_admin_socket() {
+        crate::adminsock::AdminServer::start(
+            &runtime,
+            info.name.to_string(),
+            crate::adminsock::socket_path(info.name),
+            Arc::clone(&store),
+            persistence::xdg_presets_dir(info.name),
+        )
+        .ok()
+    } else {
+        None
+    };
+
     let mut ctx = Ctx {
         runtime,
         store: Arc::clone(&store),

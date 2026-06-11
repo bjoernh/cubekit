@@ -143,6 +143,12 @@ impl super::Backend for FallbackBackend {
         // Keep the window responsive even when no present happened this tick.
         self.pump();
     }
+
+    fn wants_admin_socket(&self) -> bool {
+        // No `cubed` in fallback mode, so the SDK hosts the admin socket itself
+        // (cubekit-spec §4.3, §10) so `cubectl`/MIDI can still tweak params.
+        true
+    }
 }
 
 impl WindowApp {
