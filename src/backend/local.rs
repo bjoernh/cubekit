@@ -390,9 +390,28 @@ async fn run_loop(
     wake_tx: &mpsc::Sender<()>,
 ) {
     let mut next_id: u64 = 1000;
+    // Supervised stop reaches the app as a bare `SIGTERM` from systemd
+    // (`cube-app@.service` sets `KillSignal=SIGTERM`, SDS §5.2). Catch it so the
+    // run loop can fire `on_stop` within the stop budget; without a handler the
+    // default disposition terminates the process before the control-socket EOF
+    // (the only other `Event::Sigterm` source) is ever observed. Registration
+    // only fails in pathological environments — fall back to the EOF path.
+    let mut sigterm =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
     loop {
         tokio::select! {
             biased;
+            () = async {
+                match sigterm.as_mut() {
+                    Some(s) => { s.recv().await; }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                // Treat as a supervised stop (cubekit-spec §3.2 "bare SIGTERM").
+                let _ = event_tx.send(Event::Sigterm);
+                let _ = wake_tx.send(());
+                break;
+            }
             cmd = cmd_rx.recv() => match cmd {
                 Some(Cmd::Present { buffer_id, seq, pixels }) => {
                     let Some(fd) = memfds.get(buffer_id as usize) else { continue };
