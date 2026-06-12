@@ -525,7 +525,10 @@ fn route_packet(
 /// they are validated against the real controller at K2.
 fn map_input(kind: &str, code: &str, value: i32) -> Vec<RawEvent> {
     match kind {
-        "key" => {
+        // cube-input renders keyboard keys as "key" and gamepad buttons
+        // (the evdev BTN_* range — what the controller actually sends) as
+        // "btn"; both carry button semantics for apps.
+        "key" | "btn" => {
             let pressed = value != 0;
             match button_for(code) {
                 Some(b) => vec![RawEvent::Button(b, pressed)],

@@ -400,6 +400,24 @@ fn input_events_map() {
         "btn_a press should map to Button(A, true)"
     );
 
+    // The real daemon renders gamepad buttons (evdev BTN_* range) with kind
+    // "btn", not "key" — the shape an actual controller produces (regression:
+    // the local backend used to drop these silently).
+    mock.emit(WireEvent::InputEvent {
+        input_seq: 2,
+        t_us: 0,
+        kind: "btn".to_owned(),
+        code: "btn_start".to_owned(),
+        value: 1,
+    });
+    assert!(
+        wait_until(
+            || backend.poll_input().contains(&RawEvent::Button(Button::Start, true)),
+            Duration::from_secs(2)
+        ),
+        "kind=btn btn_start press should map to Button(Start, true)"
+    );
+
     mock.emit(WireEvent::InputDeviceState {
         device: "pad".to_owned(),
         connected: true,
