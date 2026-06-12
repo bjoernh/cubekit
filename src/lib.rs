@@ -9,6 +9,8 @@
 
 pub mod adminsock;
 pub mod app;
+#[cfg(feature = "audio")]
+pub mod audio;
 pub mod backend;
 pub mod emit;
 pub mod input;

@@ -156,6 +156,8 @@ pub struct Ctx<P: Params> {
     store: Arc<ParamStore<P>>,
     pause_causes: PauseCauses,
     fps: f32,
+    #[cfg(feature = "audio")]
+    audio: Option<crate::audio::AudioCapture>,
 }
 
 impl<P: Params> Ctx<P> {
@@ -228,6 +230,15 @@ impl<P: Params> Ctx<P> {
     pub fn params(&self) -> &Arc<ParamStore<P>> {
         &self.store
     }
+
+    /// Opt in to audio capture + analysis (cubekit-spec §8.3). Headless-safe:
+    /// with no input device this still succeeds, and `frame.audio()` serves a
+    /// silent snapshot of the right shape.
+    #[cfg(feature = "audio")]
+    pub fn audio_capture(&mut self, cfg: crate::audio::AudioAnalysis) -> anyhow::Result<()> {
+        self.audio = Some(crate::audio::AudioCapture::start(cfg));
+        Ok(())
+    }
 }
 
 /// Rolling video-latency statistics (cubekit-spec §5.3). Placeholder values in
@@ -255,6 +266,8 @@ pub struct Frame<'a, P: Params> {
     dt_raw: Duration,
     elapsed: Duration,
     frame_index: u64,
+    #[cfg(feature = "audio")]
+    audio: Option<Arc<crate::audio::AudioSnapshot>>,
 }
 
 impl<P: Params> Frame<'_, P> {
@@ -342,6 +355,14 @@ impl<P: Params> Frame<'_, P> {
     pub fn load(&self) -> f32 {
         0.0
     }
+
+    /// The latest audio analysis snapshot for this frame (cubekit-spec §8.3).
+    /// Total even with no active capture (see [`crate::audio::AudioView`]).
+    #[cfg(feature = "audio")]
+    #[must_use]
+    pub fn audio(&self) -> crate::audio::AudioView<'_> {
+        crate::audio::AudioView::new(self.audio.as_deref())
+    }
 }
 
 /// The frame period for a target `fps` (clamped to a sane minimum so a zero or
@@ -391,6 +412,8 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
         store: Arc::clone(&store),
         pause_causes: PauseCauses::default(),
         fps: info.fps,
+        #[cfg(feature = "audio")]
+        audio: None,
     };
 
     // Phase 5: App::init.
@@ -455,6 +478,8 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
                     dt_raw,
                     elapsed,
                     frame_index,
+                    #[cfg(feature = "audio")]
+                    audio: ctx.audio.as_ref().map(crate::audio::AudioCapture::latest),
                 };
                 app.frame(&mut frame);
             }
