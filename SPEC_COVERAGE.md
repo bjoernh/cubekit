@@ -39,3 +39,4 @@ should always reflect the current state of the workspace's test suite.
 | §13 K2 | Local on vkms/Pi acceptance | | TODO |
 | §13 K3 | Remote acceptance | unit-level in `tests/remote_backend.rs` (dropped-storm no-stall = K3 criterion); dev-box→Pi hardware run TODO | PARTIAL |
 | §13 K4 | Lifecycle against cubed v6 acceptance | | TODO |
+| §14 | Open questions | `OPEN_QUESTIONS.md` (14.1 winit + 14.5 file-watch resolved; 14.2 beat / 14.3 splat / 14.4 gamma recorded, freeze at K2/K3) | RECORDED |
