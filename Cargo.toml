@@ -70,6 +70,10 @@ tokio-stream = "0.1"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util", "macros", "rt"] }
 
+[[example]]
+name = "sand"
+required-features = ["audio"]
+
 [features]
 default = ["local", "remote", "fallback", "audio"]
 local = ["dep:tokio-seqpacket", "dep:nix"]

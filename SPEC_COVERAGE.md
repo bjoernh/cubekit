@@ -12,9 +12,9 @@ should always reflect the current state of the workspace's test suite.
 | §3.2 | Lifecycle mapping and guarantees | `tests/run.rs` (priming F1, focus/power pause-resume edges, both-causes->one pause F2, power-only-wake no snapshot F5, pause-before-stop, alternation proptest) | DONE |
 | §3.3 | Startup phases | `tests/loop_drive.rs` (param bring-up -> init -> priming loop order) | DONE |
 | §3.4 | Error model | | TODO |
-| §3.5 | Protocol compatibility: v6 only | | TODO |
-| §4.1 | Local backend (production, on-cube, supervised) | | TODO |
-| §4.2 | Remote backend (dev, LAN) | | TODO |
+| §3.5 | Protocol compatibility: v6 only | `tests/local_backend.rs` + `tests/remote_backend.rs` (pre-v6 daemon rejected with a v6/1.1 error at hello) | DONE |
+| §4.1 | Local backend (production, on-cube, supervised) | `tests/local_backend.rs` (mock-cubed SEQPACKET: hello/version-gate, register EBADREQ hint, 3 sealed memfds, present, buffer.release recycle, ring-exhaustion blocks—never a 4th buffer, lifecycle+input mapping) | DONE |
+| §4.2 | Remote backend (dev, LAN) | `tests/remote_backend.rs` (mock JSON-Lines admin + UDP sink: register/CUBH token match, monotonic CUBF seq, ack-gated pacing, dropped-storm no-stall, ack-loss re-sync, video_latency, client.stats cadence, InputRouter handover) | DONE |
 | §4.3 | Fallback backend (dev, no cubed/DRM/Pi) | `src/backend/fallback.rs` (winit+softbuffer, F1/F2/F3, map_key); window smoke = Phase 12/xvfb. Selection: `tests/backend_select.rs` | DONE |
 | §5.1 | Anatomy of a loop iteration | `tests/loop_drive.rs` (always-drain, frame only when running, present, stop terminates) | DONE |
 | §5.2 | Pacing | `tests/run.rs` (clamp_dt ceiling, should_produce_frame) | DONE |
@@ -26,15 +26,16 @@ should always reflect the current state of the workspace's test suite.
 | §6.5 | Toasts (in-app notifications) | `tests/render.rs` (priority order, one-visible, expiry-from-first-display) | DONE |
 | §7 | Async model (embedded tokio) | `tests/runtime.rs` (spawn/take-once, Task drop=abort, spawn_blocking, events in-order drain, Resource snapshot/age/error + from_stream latest-value-wins, paused_aware_interval, lifecycle watch, shutdown_timeout budget) | DONE |
 | §8.1 | Joystick / controller | `tests/input.rs` (edge detection, deadzone, dpad fold, ordered events, snapshot resync, release_all, map_wire/map_key reserved-key drops) | DONE |
-| §8.2 | IMU | | TODO |
-| §8.3 | Audio | | TODO |
+| §8.2 | IMU | `tests/imu.rs` (orientation-correction planes, up_face dominance + small-tilt stability, gravity/linear split, gyro passthrough, shake on recorded traces, fallback unavailable, frame.imu through loop) | DONE |
+| §8.3 | Audio | `tests/audio.rs` (band-of-peak rises with freq, bands unit range, silence→no beats/~0 rms, periodic bursts→onsets, headless-safe capture, ctx.audio_capture+frame.audio through loop) | DONE |
 | §9.1 | Parameters: the derive | `tests/params.rs` (Default-from-attributes, schema as cube_config::Schema, type→ParamType mapping, get/all, set clamp + type/readonly/unknown/enum validation), `tests/params_int_types.rs` (wide ints), `tests/ui/*` (compile-fail: unsupported type, missing default) | DONE |
 | §9.2 | Parameters: runtime semantics | `tests/params.rs` (`ParamStore` arc-swap snapshot, seq monotonicity, atomic set/set_many/replace = preset.load atomicity) | DONE |
 | §9.3 | Persistence | `tests/persistence.rs` (XDG paths, schema-default fallback, save/load roundtrip, flock mutual exclusion, paused-time debounce idle-flush + forced flush on stop) | DONE |
 | §9.4 | Schema, manifest, and unit-drop-in emission | `tests/emit.rs` (schema+manifest round-trip via cube_config loaders, network drop-in iff requires.network) | DONE |
 | §10 | The fallback admin socket | `tests/adminsock.rs` (hello/describe/get/set roundtrip, error-code parity ETYPE/EREADONLY/ENOKEY, subscribe->param.changed, preset save/list/load/delete, EUNKNOWN) | DONE |
 | §11 | Crate layout, dependencies, packaging | | TODO |
+| §13 examples | Example apps as templates | `examples/{sand,snake,ha_board}.rs` (+ `dashboard`): each builds, emits metadata, smoke-runs through the loop; `ha_board` manifest grants network and round-trips through `cube_config::load_manifest` | DONE |
 | §13 K1 | Fallback loop acceptance | `tests/k1_accept.rs` (loop hosts admin socket; set over socket reaches frames; describe); `examples/dashboard.rs` builds + runs under xvfb (§14.1 winit/softbuffer viable, no SDL) | DONE |
 | §13 K2 | Local on vkms/Pi acceptance | | TODO |
-| §13 K3 | Remote acceptance | | TODO |
+| §13 K3 | Remote acceptance | unit-level in `tests/remote_backend.rs` (dropped-storm no-stall = K3 criterion); dev-box→Pi hardware run TODO | PARTIAL |
 | §13 K4 | Lifecycle against cubed v6 acceptance | | TODO |
