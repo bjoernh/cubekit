@@ -31,7 +31,7 @@ cubed v6. Then `kill -9` of the app: cubed **survived**, released the dead app's
 buffers, reverted to `active_app: null` / `launcher`, and kept displaying. System
 fully recoverable (SDS P1 + SIGKILL criteria).
 
-## K4 — Lifecycle with two resident apps: VALIDATED (dev path) ✅ — supervised path blocked by a cubed bug ⚠️
+## K4 — Lifecycle with two resident apps: VALIDATED ✅ (dev + supervised paths)
 
 Set `[apps] max_resident = 2` on the Pi (**left in place**). Confirmed on
 hardware with cross-built cubekit apps:
@@ -45,33 +45,64 @@ hardware with cross-built cubekit apps:
 - **Shutdown budget**: signal → process exit in **65 ms** (≪ the 500 ms budget /
   `TimeoutStopSec=1`).
 
-The remaining criteria — `on_pause(focus_lost)` / `on_resume(focus_gained)` /
-`on_stop` firing under a **supervised** focus switch — could not be exercised
-because **supervised app launch is currently broken in this cubed build for every
-app**, not just cubekit:
+### Supervised lifecycle — validated end-to-end
+
+The supervised path was previously blocked by a cubed launch→focus→register
+ordering regression (see "cubed defect" below). With the cubed fix deployed and
+an instrumented `lcprobe` (the `lifecycle_probe` example installed as a
+supervised app: binary at `/usr/libexec/cube/apps/lcprobe`, manifest under
+`/usr/share/cube/apps/lcprobe/`), a single `cubectl launch lcprobe` →
+focus-switch → blank/wake → `cubectl stop` run produced the full hook sequence
+in the journal:
+
+```
+PROBE init t=0
+PROBE on_pause causes=PauseCauses { focus_lost: true,  blanked: false }   # focus switch away
+PROBE on_resume                                                          # focus back
+PROBE on_pause causes=PauseCauses { focus_lost: false, blanked: true  }   # blank
+PROBE on_resume                                                          # wake
+PROBE on_pause causes=PauseCauses { focus_lost: true,  blanked: false }   # pause-before-stop
+PROBE on_stop
+cube-app@lcprobe.service: Deactivated successfully.
+```
+
+So **all** K4 criteria — `on_pause(focus_lost)`, `on_resume(focus_gained)`,
+`on_pause(blanked)`/`on_resume`, and `on_stop` under a graceful supervised stop —
+now fire on real hardware.
+
+### cubed defect found and fixed (core `feat/sds-v6`)
+
+Supervised launch had been broken in the deployed cubed for **every** app, C++
+libcube and cubekit alike:
 
 ```
 # cubectl launch picture     (C++ libcube app)
-libcube: uncaught exception in render loop:
   register rejected: EBADREQ register for "picture" in state Focused (expected Starting)
-
 # cubectl launch <cubekit app>   (identical)
-cubed rejected register with EBADREQ (... in state Focused (expected Starting))
+  cubed rejected register with EBADREQ (... in state Focused (expected Starting))
 ```
 
-cubed's supervisor moves a freshly-launched session to `Focused` **before** the
-app registers, but `App_supervisor::register` (supervised path) requires the
-session to be `Starting` and rejects anything else — so the app's own
-registration is refused and the unit fails. This is a **cubed-side
-launch→focus→register ordering regression** in `core/cubed/src/app_supervisor`,
-independent of the SDK, and it blocks `cubectl launch` for *all* apps. Filed for
-the core repo; the supervised K4 lifecycle step is gated on that fix. The cubekit
-side of those hooks is covered by `tests/run.rs` and `tests/local_backend.rs`.
+cubed's supervisor moves a freshly-launched session to `Focused` (the control
+plane drives `FocusAction::Switch` on launch) **before** the app registers, but
+`AppSupervisor::register` required the session to be `Starting` and rejected
+anything else — so the app's own registration was refused and the unit failed.
+**Fixed** in `core/cubed/src/app_supervisor/supervisor.rs`: the supervised
+`register` now accepts a session in `Starting | Focused` (the PID check against
+the unit's systemd `MainPID` is unchanged). Covered by
+`cubed/tests/app_supervisor/pre_focused_register.rs`. A rebuilt arm64 `cubed`
+carrying this fix was deployed to the Pi for this acceptance.
 
 ### cubekit hardening from this milestone
 
-`local.rs` now **retries `register` on a transient EBADREQ** (cubed's own handler
-documents an EBADREQ while it waits for the supervised unit's systemd MainPID to
-publish — a real race a fast Rust app can lose). 10 × 50 ms; covered by
-`supervised_register_retries_past_ebadreq`. (This does not paper over the cubed
-ordering bug above — that needs the core fix.)
+1. `local.rs` **retries `register` on a transient EBADREQ** (cubed's own handler
+   documents an EBADREQ while it waits for the supervised unit's systemd MainPID
+   to publish — a real race a fast Rust app can lose). 10 × 50 ms; covered by
+   `supervised_register_retries_past_ebadreq`.
+2. `local.rs` now **catches `SIGTERM`** in the io loop and synthesizes
+   `Event::Sigterm` (cubekit-spec §3.2 "bare SIGTERM"). The supervised stop path
+   (`cube-app@.service` `KillSignal=SIGTERM`) had only ever produced
+   `Event::Sigterm` from control-socket EOF, which under systemd's kill never
+   arrives before the default disposition terminates the process — so `on_stop`
+   was being skipped on a graceful `cubectl stop`. With the handler, `on_stop`
+   fires within the stop budget (see the journal above). The run-state reducer it
+   feeds (pause-then-stop, terminal) is covered by `tests/run.rs`.
