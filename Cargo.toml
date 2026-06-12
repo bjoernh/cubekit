@@ -55,6 +55,7 @@ anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["now"] }
+semver = "1"
 
 # Optional, feature-gated dependencies.
 tokio-seqpacket = { version = "0.8", optional = true }

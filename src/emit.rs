@@ -3,16 +3,15 @@
 //! and its `AppInfo`, never hand-maintained. The `#[cubekit::main]` macro invokes
 //! these via the `--cubekit-emit-*` flags before constructing any backend/runtime.
 //!
-//! Deviation (cubekit-spec §9.4 "agree by construction"): `cube-config`'s manifest
-//! structs derive only `Deserialize`, so we serialize the TOML here by building a
-//! `toml::Table` and pretty-printing it rather than round-tripping through
-//! `cube-config` types. The output is verified to parse back via `cube-config`'s
-//! loaders (the contract). `// TODO(core-serialize)`: delete this once the core
-//! structs derive `Serialize`.
+//! "Agree by construction" (cubekit-spec §9.4): emission goes through the same
+//! `cube-config` types and serializers that the loaders consume, so the emitter
+//! and loader cannot drift. `emit_schema` / `emit_manifest` build a
+//! `cube_config::Schema` / `cube_config::Manifest` and delegate the TOML rendering
+//! to `cube_config::schema_to_toml` / `cube_config::manifest_to_toml`.
 
-use cube_config::ParamType;
-use cube_proto::ParamValue;
-use toml::value::{Table, Value};
+use semver::{Version, VersionReq};
+
+use cube_config::{AppSection, Manifest, ManifestCategory, PowerSection, RequiresSection};
 
 use crate::app::{AppInfo, Category, Input, Requires, Sensor};
 use crate::params::Params;
@@ -42,60 +41,13 @@ fn sensor_token(sensor: Sensor) -> &'static str {
     }
 }
 
-/// Lowercase manifest token for a [`Category`] (`[app] category`).
-///
-/// Kept only for completeness — the manifest loader's `[app]` table has no
-/// `category` field (it is cubekit-side metadata), so this is **not** emitted.
-#[allow(dead_code)]
-fn category_token(category: Category) -> &'static str {
+/// Map a cubekit [`Category`] to the manifest's [`ManifestCategory`] (`[app]
+/// category`).
+fn manifest_category(category: Category) -> ManifestCategory {
     match category {
-        Category::Animation => "visualizer",
-        Category::Game => "game",
-        Category::Info => "utility",
-    }
-}
-
-/// Lowercase TOML token for a schema [`ParamType`] (`[params.<key>] type`).
-fn param_type_token(ty: ParamType) -> &'static str {
-    match ty {
-        ParamType::Bool => "bool",
-        ParamType::Int => "int",
-        ParamType::Float => "float",
-        ParamType::String => "string",
-        ParamType::Enum => "enum",
-        ParamType::Color => "color",
-        ParamType::Vec2 => "vec2",
-        ParamType::Vec3 => "vec3",
-    }
-}
-
-/// Map a [`ParamValue`] to a TOML scalar for the schema's `default`/`min`/`max`/
-/// `step` fields. Int→integer, Float→float, Bool→bool, String/Enum→string,
-/// Color→hex string, Vec2/Vec3→`{ x, y[, z] }` tables.
-fn param_value_to_toml(v: &ParamValue) -> Value {
-    match v {
-        ParamValue::Bool(b) => Value::Boolean(*b),
-        ParamValue::Int(i) => Value::Integer(*i),
-        ParamValue::Float(f) => Value::Float(*f),
-        ParamValue::String(s) | ParamValue::Enum(s) => Value::String(s.clone()),
-        ParamValue::Color(c) => {
-            // `Color` has no `Display`, but its `Serialize` emits the `#RRGGBB`
-            // hex form the schema loader parses back.
-            Value::try_from(c).expect("Color serializes to a TOML string")
-        }
-        ParamValue::Vec2(p) => {
-            let mut t = Table::new();
-            t.insert("x".into(), Value::Float(f64::from(p.x)));
-            t.insert("y".into(), Value::Float(f64::from(p.y)));
-            Value::Table(t)
-        }
-        ParamValue::Vec3(p) => {
-            let mut t = Table::new();
-            t.insert("x".into(), Value::Float(f64::from(p.x)));
-            t.insert("y".into(), Value::Float(f64::from(p.y)));
-            t.insert("z".into(), Value::Float(f64::from(p.z)));
-            Value::Table(t)
-        }
+        Category::Animation => ManifestCategory::Visualizer,
+        Category::Game => ManifestCategory::Game,
+        Category::Info => ManifestCategory::Utility,
     }
 }
 
@@ -103,116 +55,40 @@ fn param_value_to_toml(v: &ParamValue) -> Value {
 /// `cube_config::load_schema`.
 #[must_use]
 pub fn emit_schema<P: Params>(app: &str) -> String {
-    let schema = P::schema(app);
-
-    let mut root = Table::new();
-    root.insert(
-        "schema_version".into(),
-        Value::Integer(i64::from(schema.schema_version)),
-    );
-
-    let mut params_tbl = Table::new();
-    for (key, def) in &schema.params {
-        let mut t = Table::new();
-        t.insert("key".into(), Value::String(def.key.clone()));
-        t.insert("type".into(), Value::String(param_type_token(def.ty).into()));
-        t.insert("default".into(), param_value_to_toml(&def.default));
-
-        if let Some(min) = &def.min {
-            t.insert("min".into(), param_value_to_toml(min));
-        }
-        if let Some(max) = &def.max {
-            t.insert("max".into(), param_value_to_toml(max));
-        }
-        if let Some(step) = &def.step {
-            t.insert("step".into(), param_value_to_toml(step));
-        }
-        if let Some(unit) = &def.unit {
-            t.insert("unit".into(), Value::String(unit.clone()));
-        }
-
-        t.insert("required".into(), Value::Boolean(def.required));
-        t.insert("readonly".into(), Value::Boolean(def.readonly));
-        t.insert("shareable".into(), Value::Boolean(def.shareable));
-
-        if let Some(values) = &def.enum_values {
-            let arr = values.iter().map(|s| Value::String(s.clone())).collect();
-            t.insert("values".into(), Value::Array(arr));
-        }
-
-        // UI metadata lives in a nested `ui` table (matching `RawParamDef::ui`).
-        let mut ui = Table::new();
-        if let Some(group) = &def.ui.group {
-            ui.insert("group".into(), Value::String(group.clone()));
-        }
-        if let Some(label) = &def.ui.label {
-            ui.insert("label".into(), Value::String(label.clone()));
-        }
-        if let Some(description) = &def.ui.description {
-            ui.insert("description".into(), Value::String(description.clone()));
-        }
-        if !ui.is_empty() {
-            t.insert("ui".into(), Value::Table(ui));
-        }
-
-        params_tbl.insert(key.clone(), Value::Table(t));
-    }
-    root.insert("params".into(), Value::Table(params_tbl));
-
-    toml::to_string_pretty(&Value::Table(root))
-        .expect("emitted schema is a valid toml::Table")
+    cube_config::schema_to_toml(&P::schema(app))
 }
 
 /// Emit `manifest.toml` from `info` (cubekit fills `[requires] cubekit` with its
 /// SDK version), parseable by `cube_config::load_manifest`.
 #[must_use]
 pub fn emit_manifest(info: &AppInfo) -> String {
-    let mut root = Table::new();
+    // `info.version` is a `&str` like "2.0.0"; emission must never panic, so an
+    // unparseable version falls back to `0.0.0`.
+    let version = Version::parse(info.version).unwrap_or_else(|_| Version::new(0, 0, 0));
 
-    // [app] — note: NO `category` field; category is cubekit-side metadata, not a
-    // manifest field. The loader requires `category`, however, so emit it.
-    let mut app = Table::new();
-    app.insert("name".into(), Value::String(info.name.into()));
-    app.insert("display_name".into(), Value::String(info.display_name.into()));
-    app.insert("version".into(), Value::String(info.version.into()));
-    app.insert(
-        "category".into(),
-        Value::String(category_token(info.category).into()),
-    );
-    root.insert("app".into(), Value::Table(app));
-
-    // [requires] — exactly one of libcube/cubekit; cubekit fills `cubekit`.
     let Requires { inputs, sensors, network } = info.requires;
-    let mut requires = Table::new();
-    requires.insert("cubekit".into(), Value::String(cubekit_version_req()));
-    requires.insert(
-        "inputs".into(),
-        Value::Array(
-            inputs
-                .iter()
-                .map(|i| Value::String(input_token(*i).into()))
-                .collect(),
-        ),
-    );
-    requires.insert(
-        "sensors".into(),
-        Value::Array(
-            sensors
-                .iter()
-                .map(|s| Value::String(sensor_token(*s).into()))
-                .collect(),
-        ),
-    );
-    requires.insert("network".into(), Value::Boolean(network));
-    root.insert("requires".into(), Value::Table(requires));
 
-    // [power]
-    let mut power = Table::new();
-    power.insert("idle_blank".into(), Value::Boolean(info.idle_blank));
-    root.insert("power".into(), Value::Table(power));
+    let manifest = Manifest {
+        app: AppSection {
+            name: info.name.to_owned(),
+            display_name: info.display_name.to_owned(),
+            version,
+            category: manifest_category(info.category),
+            icon: None,
+        },
+        requires: Some(RequiresSection {
+            libcube: None,
+            // cubekit fills its own SDK requirement; the helper yields a valid
+            // caret requirement string, but fall back if it ever does not.
+            cubekit: Some(VersionReq::parse(&cubekit_version_req()).unwrap_or(VersionReq::STAR)),
+            inputs: inputs.iter().map(|i| input_token(*i).to_owned()).collect(),
+            sensors: sensors.iter().map(|s| sensor_token(*s).to_owned()).collect(),
+            network,
+        }),
+        power: Some(PowerSection { idle_blank: info.idle_blank }),
+    };
 
-    toml::to_string_pretty(&Value::Table(root))
-        .expect("emitted manifest is a valid toml::Table")
+    cube_config::manifest_to_toml(&manifest)
 }
 
 /// The content of the systemd network drop-in (`50-network.conf`) for an app that
