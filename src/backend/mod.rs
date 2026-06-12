@@ -11,6 +11,9 @@ pub mod fallback;
 #[cfg(feature = "local")]
 pub mod local;
 
+#[cfg(feature = "remote")]
+pub mod remote;
+
 /// Which transport an app binary will use this run (cubekit-spec §4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendKind {

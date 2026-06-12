@@ -567,8 +567,20 @@ pub fn run_app<A: App>(info: AppInfo) -> anyhow::Result<()> {
                 )
             }
         }
-        BackendKind::Remote => anyhow::bail!(
-            "the 'remote' backend is not yet implemented (Phase 2.2)"
-        ),
+        BackendKind::Remote => {
+            #[cfg(feature = "remote")]
+            {
+                let backend = crate::backend::remote::RemoteBackend::new(info.name)?;
+                run_with_backend::<A, _>(info, backend)
+            }
+            #[cfg(not(feature = "remote"))]
+            {
+                let _ = info;
+                anyhow::bail!(
+                    "the 'remote' backend was selected but is not compiled in \
+                     (enable the 'remote' feature)"
+                )
+            }
+        }
     }
 }

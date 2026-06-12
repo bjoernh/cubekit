@@ -61,6 +61,7 @@ softbuffer = { version = "0.4", optional = true }
 gilrs = { version = "0.11", optional = true }
 cpal = { version = "0.15", optional = true }
 rustfft = { version = "6", optional = true }
+base64 = { version = "0.22", optional = true }
 
 [dev-dependencies]
 proptest = "1"
@@ -72,6 +73,6 @@ tokio = { version = "1", features = ["test-util", "macros", "rt"] }
 [features]
 default = ["local", "remote", "fallback", "audio"]
 local = ["dep:tokio-seqpacket", "dep:nix"]
-remote = ["dep:nix"]
+remote = ["dep:nix", "dep:base64", "dep:gilrs"]
 fallback = ["dep:winit", "dep:softbuffer", "dep:gilrs"]
 audio = ["dep:cpal", "dep:rustfft"]
