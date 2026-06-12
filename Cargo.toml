@@ -36,9 +36,14 @@ description = "Rust-native app SDK for LED Cube 2.0 (v6-only)."
 workspace = true
 
 [dependencies]
-cube-proto = { path = "../core/crates/cube-proto" }
-cube-config = { path = "../core/crates/cube-config" }
-cube-presets = { path = "../core/crates/cube-presets" }
+# The cube-* crates live in the core repo (LEDCube/cube). They are consumed
+# over git — NOT via path — so cubekit itself works as a git dependency of
+# standalone app repos (cubekit-spec §11.2). Keep `rev` in lockstep with the
+# core pin in the cube-system manifest.toml.
+# Hacking core + cubekit together? Add an uncommitted [patch] — see README.
+cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "fdc9b58da8df7d44661e4d33ad5cc14f703daf50" }
+cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "fdc9b58da8df7d44661e4d33ad5cc14f703daf50" }
+cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "fdc9b58da8df7d44661e4d33ad5cc14f703daf50" }
 cubekit-macros = { path = "cubekit-macros", version = "0.1.0" }
 
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }

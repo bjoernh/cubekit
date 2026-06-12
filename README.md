@@ -14,48 +14,45 @@ normative specification.
 
 ## Dependency model
 
-During the cubekit development effort (this repo, building inside the
-`cube-system` meta-repo checkout) the SDK depends on the core crates via
-**path dependencies**:
+cubekit depends on the core crates via **git dependencies** pinned to the
+core revision recorded in the meta-repo's `manifest.toml`:
 
 ```toml
-cube-proto    = { path = "../core/crates/cube-proto" }
-cube-config   = { path = "../core/crates/cube-config" }
-cube-presets  = { path = "../core/crates/cube-presets" }
+cube-proto    = { git = "https://git.64b.de/LEDCube/cube", rev = "<core pin>" }
+cube-config   = { git = "https://git.64b.de/LEDCube/cube", rev = "<core pin>" }
+cube-presets  = { git = "https://git.64b.de/LEDCube/cube", rev = "<core pin>" }
 ```
 
-This requires `components/core` to be checked out as a sibling directory
-(it is, as a submodule of the meta-repo), and lets cubekit track core
-changes during co-development without round-tripping through a published
-crate.
-
-For **release**, apps depend on cubekit itself via a git URL pinned to a
-specific revision, per cubekit-spec §11.2 (cubekit is a *source* dependency
-— there is no `libcubekit.deb`, no shared-object ABI; each app statically
-links its own copy). At that point cubekit's own `Cargo.toml` switches its
-core dependencies from path deps to git deps pinned to the core revision
-recorded in this meta-repo's `manifest.toml`
-(`95314b3954be1568738c4f54358b15fc315ab841` at time of writing), with a
-`[patch]` section for local-path development. Example (illustrative only —
-not active in this Cargo.toml):
+This is what lets apps consume cubekit itself as a git dependency, per
+cubekit-spec §11.2 (cubekit is a *source* dependency — there is no
+`libcubekit.deb`, no shared-object ABI; each app statically links its own
+copy). Cargo rejects path dependencies that escape a git checkout, so
+cubekit's own deps must not point at `../core`:
 
 ```toml
 # In an app's Cargo.toml:
-# [dependencies]
-# cubekit = { git = "https://git.64b.de/LEDCube/cubekit", rev = "<pinned-rev>" }
-#
-# In cubekit's own Cargo.toml (release form):
-# [dependencies]
-# cube-proto   = { git = "https://git.64b.de/LEDCube/cube", rev = "95314b3954be1568738c4f54358b15fc315ab841" }
-# cube-config  = { git = "https://git.64b.de/LEDCube/cube", rev = "95314b3954be1568738c4f54358b15fc315ab841" }
-# cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "95314b3954be1568738c4f54358b15fc315ab841" }
-#
-# For local co-development against a working tree of `core`, override with:
-# [patch."https://git.64b.de/LEDCube/cube"]
-# cube-proto   = { path = "../core/crates/cube-proto" }
-# cube-config  = { path = "../core/crates/cube-config" }
-# cube-presets = { path = "../core/crates/cube-presets" }
+[dependencies]
+cubekit = { git = "https://git.64b.de/LEDCube/cubekit", rev = "<pinned-rev>" }
 ```
+
+When bumping the core pin in the meta-repo, bump the `rev` here in lockstep.
+
+For local co-development against a working tree of `core`, add an
+**uncommitted** override (do not commit it — the relative path would break
+standalone clones):
+
+```toml
+# .cargo/config.toml (or a temporary edit of Cargo.toml):
+[patch."https://git.64b.de/LEDCube/cube"]
+cube-proto   = { path = "../core/crates/cube-proto" }
+cube-config  = { path = "../core/crates/cube-config" }
+cube-presets = { path = "../core/crates/cube-presets" }
+```
+
+The git.64b.de repos require authentication: use an SSH key with a global
+rewrite (`git config --global url."ssh://git@git.64b.de:2222/".insteadOf
+"https://git.64b.de/"`) plus `[net] git-fetch-with-cli = true` in
+`~/.cargo/config.toml`, or an HTTPS token via `.netrc`.
 
 ## Known temporary deviation: manifest/schema emission
 
