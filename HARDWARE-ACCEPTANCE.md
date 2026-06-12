@@ -1,74 +1,77 @@
 # Hardware acceptance log (cubekit-spec §13, milestones K2–K4)
 
-Status of the on-cube acceptance milestones against the live Pi
-(`192.168.188.187`, `cubed 0.2.6`, protocol 1.1, SDS v6). The SDK code for
-every phase (2.1–2.10) is complete, unit/integration-tested, and pushed; this
-log records what has additionally been confirmed **on real hardware**.
+Acceptance of the on-cube milestones against the live Pi (`192.168.188.187`,
+`cubed 0.2.6`, protocol 1.1, SDS v6). All SDK code phases (2.1–2.10) are
+complete, tested, and pushed; this log records what was additionally confirmed
+**on real hardware**, plus one cubed-side defect that hardware testing surfaced.
 
-## K3 — Remote backend (Phase 2.2): the wire protocol is VALIDATED ✅
+cubekit app binaries for the Pi were produced by **cross-compiling on the dev
+box** (`aarch64-unknown-linux-gnu`, the meta-repo layout makes cubekit's
+`../core` path deps resolve) and `scp`-ing them over.
 
-Driven dev-box → Pi: the `snake` example built for the host, control over the
-SSH-forwarded `/run/cube/admin` socket, frames over UDP to the Pi's
-`remote_render` port (2017). `cubed`'s own journal confirms the full Phase 2.2
-contract:
+## K3 — Remote backend (Phase 2.2): VALIDATED ✅
+
+`snake` driven dev-box → Pi, control over the SSH-forwarded `/run/cube/admin`,
+frames over UDP. cubed's journal confirmed the full Phase 2.2 path: hello v6
+gate → `register {mode:"remote"}` → "UDP handshake accepted" (token matched) →
+"remote frame stream bound" (49152 / jumbo) → CUBF stream with no stall → clean
+`FrameStreamIdle` teardown on disconnect.
+
+> Fixed the Pi's stale `remote_render.bind` (`192.168.188.154`, a non-local
+> address → the UDP receiver couldn't bind) → `0.0.0.0`. **Left in place** (it
+> repairs a real breakage); review whether to pin a specific interface.
+
+## K2 — Local backend (Phase 2.1) + SIGKILL recovery: VALIDATED ✅
+
+Cross-built the `dashboard` example (`--features local`), ran it on the Pi as
+`cube-app` (`CUBE_BACKEND=local`, dev register). cubed accepted it as the
+**active app** and displayed its frames (`frames_displayed` advancing) — the
+SEQPACKET hello/register + sealed-memfd ring + present path works against real
+cubed v6. Then `kill -9` of the app: cubed **survived**, released the dead app's
+buffers, reverted to `active_app: null` / `launcher`, and kept displaying. System
+fully recoverable (SDS P1 + SIGKILL criteria).
+
+## K4 — Lifecycle with two resident apps: VALIDATED (dev path) ✅ — supervised path blocked by a cubed bug ⚠️
+
+Set `[apps] max_resident = 2` on the Pi (**left in place**). Confirmed on
+hardware with cross-built cubekit apps:
+- **Two cubekit apps resident at once** (`resident_apps = 2`).
+- **`on_pause` fires on blank** with the correct cause —
+  `PauseCauses { focus_lost: false, blanked: true }` — and **`on_resume` fires on
+  wake**. (Driven by an instrumented `lifecycle_probe` example whose hooks log to
+  the journal.)
+- **Focus moves between resident apps** (`active_app` switches as a second app
+  starts).
+- **Shutdown budget**: signal → process exit in **65 ms** (≪ the 500 ms budget /
+  `TimeoutStopSec=1`).
+
+The remaining criteria — `on_pause(focus_lost)` / `on_resume(focus_gained)` /
+`on_stop` firing under a **supervised** focus switch — could not be exercised
+because **supervised app launch is currently broken in this cubed build for every
+app**, not just cubekit:
 
 ```
-cubed[…] UDP handshake accepted    peer=192.168.188.13  name="snake"
-cubed[…] remote frame stream bound  session="snake"
-         expected_payload_bytes=49152  mtu_hint="jumbo_recommended"
-…  (snake streamed CUBF datagrams continuously; the run had to be killed —
-    no stall, no hang, no error)
-cubed[…] UDP frame stream idle timeout → remote frame stream stopped
-         reason=FrameStreamIdle            (clean teardown after the client quit)
+# cubectl launch picture     (C++ libcube app)
+libcube: uncaught exception in render loop:
+  register rejected: EBADREQ register for "picture" in state Focused (expected Starting)
+
+# cubectl launch <cubekit app>   (identical)
+cubed rejected register with EBADREQ (... in state Focused (expected Starting))
 ```
 
-Confirmed against the real v6 daemon:
-- **hello v6 gate** accepted (the backend negotiated protocol 1.1);
-- **`register {mode:"remote", session_token}`** accepted over the forwarded
-  admin socket;
-- **CUBH handshake token match** ("UDP handshake accepted") — the 16 random
-  bytes the backend generated, base64url-registered and sent raw, matched;
-- **`frame_stream.bound`** with the exact `49152` / `jumbo_recommended` contract
-  the unit tests mock;
-- **CUBF stream with no pacing stall** (the loop ran until externally killed);
-- **graceful teardown** — when the client stops, the backend exits cleanly and
-  `cubed` reaps the idle session.
+cubed's supervisor moves a freshly-launched session to `Focused` **before** the
+app registers, but `App_supervisor::register` (supervised path) requires the
+session to be `Starting` and rejects anything else — so the app's own
+registration is refused and the unit fails. This is a **cubed-side
+launch→focus→register ordering regression** in `core/cubed/src/app_supervisor`,
+independent of the SDK, and it blocks `cubectl launch` for *all* apps. Filed for
+the core repo; the supervised K4 lifecycle step is gated on that fix. The cubekit
+side of those hooks is covered by `tests/run.rs` and `tests/local_backend.rs`.
 
-Not yet confirmed on hardware (a `cubed`-side residency concern, not a backend
-defect): **display-equivalence** — the `launcher` stays focused (`max_resident
-= 1`), so the bound remote stream is received but the dev app is not brought to
-the foreground, and `cubectl status` does not surface a focused-client
-`video_latency` row. Bringing a remote dev session to focus is the remaining
-step for the full "output equivalent to local" criterion.
+### cubekit hardening from this milestone
 
-> **Config note:** the Pi's `remote_render.bind` was `192.168.188.154` — a stale
-> address that matches no current interface (the Pi is `.182`/`.187`), so the
-> UDP receiver could not bind and remote rendering was non-functional. It was
-> changed to `0.0.0.0` and `cubed` restarted; the UDP receiver now binds and
-> the handshake above succeeds. Review whether to keep `0.0.0.0` or pin a
-> specific interface.
-
-## K2 — Local backend (Phase 2.1) on the Pi + SIGKILL recovery: PENDING (build infra)
-
-Blocked only by toolchain availability: the Pi has no Rust toolchain and there
-is no aarch64 cross-toolchain on the dev box, so a cubekit app binary cannot
-yet be produced for the Pi. The local-backend protocol (SEQPACKET + sealed
-memfd ring + present/release) is the same one `cubed` v6 already serves and is
-covered by 8 integration tests against a faithful mock.
-
-To complete: build a cubekit app for `arm64` (either in the meta-repo's
-`docker/` cross image via the `templates/cubekit-app/` packaging, or natively
-after installing `rustup` on the Pi), install it, run it under `cubed` as
-`cube-app` (`CUBE_BACKEND=local`), confirm it presents (framebuffer-capture
-skill), then `kill -9` it and confirm `cubed` and the display recover.
-
-## K4 — Lifecycle with two resident apps: PENDING (build infra + config)
-
-Blocked by the same arm64 build gap **and** by `max_resident = 1` on the Pi —
-the two-resident-app scenario the milestone specifies cannot run until
-`max_resident ≥ 2` is configured. The lifecycle state machine itself shipped in
-K1 and is covered by `tests/run.rs`.
-
-To complete: raise `max_resident`, deploy two arm64 cubekit apps, and verify
-`on_pause`/`on_resume` on focus switches and blank/wake, snapshot-before-resume
-timing, and the ≤500 ms shutdown budget.
+`local.rs` now **retries `register` on a transient EBADREQ** (cubed's own handler
+documents an EBADREQ while it waits for the supervised unit's systemd MainPID to
+publish — a real race a fast Rust app can lose). 10 × 50 ms; covered by
+`supervised_register_retries_past_ebadreq`. (This does not paper over the cubed
+ordering bug above — that needs the core fix.)

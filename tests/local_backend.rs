@@ -37,7 +37,12 @@ struct MockState {
 
 struct MockConfig {
     protocol_version: String,
+    /// Returned to *every* register attempt (the connection stays open), so the
+    /// client exhausts its retries and surfaces the error.
     register_error: Option<CubeErrno>,
+    /// Reply EBADREQ to this many register attempts, then OK (models the
+    /// supervised MainPID race that clears after a few tens of ms).
+    register_ebadreq_retries: u32,
 }
 
 impl Default for MockConfig {
@@ -45,6 +50,7 @@ impl Default for MockConfig {
         Self {
             protocol_version: "1.1".to_owned(),
             register_error: None,
+            register_ebadreq_retries: 0,
         }
     }
 }
@@ -120,13 +126,26 @@ async fn run_mock(
     let hello = serde_json::json!({ "protocol_version": cfg.protocol_version, "surface": "v6" });
     send_resp(&conn, ok_with(id, Some(hello))).await;
 
-    // register → ok, or a scripted error (then close).
-    let id = recv_id(&conn).await;
-    if let Some(code) = cfg.register_error {
-        send_resp(&conn, err(id, code)).await;
-        return;
+    // register: the client retries on EBADREQ (the supervised MainPID race), so
+    // loop until we send OK. A persistent `register_error` is returned to every
+    // attempt (the connection stays open) so the client exhausts its retries.
+    let mut remaining_retries = cfg.register_ebadreq_retries;
+    loop {
+        let Ok(bytes) = recv_packet(&conn).await else { return };
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let id = v.get("id").and_then(serde_json::Value::as_u64).unwrap();
+        if let Some(code) = cfg.register_error {
+            send_resp(&conn, err(id, code)).await;
+            continue;
+        }
+        if remaining_retries > 0 {
+            remaining_retries -= 1;
+            send_resp(&conn, err(id, CubeErrno::EBADREQ)).await;
+            continue;
+        }
+        send_resp(&conn, ok_with(id, None)).await;
+        break;
     }
-    send_resp(&conn, ok_with(id, None)).await;
 
     // three buffer.register, each carrying a sealed memfd.
     for _ in 0..3 {
@@ -309,6 +328,24 @@ fn register_ebadreq_gives_cube_app_hint() {
     let err = mock.backend().expect_err("EBADREQ register must fail");
     let msg = format!("{err:#}");
     assert!(msg.contains("cube-app"), "expected sudo -u cube-app hint: {msg}");
+}
+
+#[test]
+fn supervised_register_retries_past_ebadreq() {
+    // cubed replies EBADREQ to the first few register attempts while it waits for
+    // systemd to publish the supervised unit's MainPID, then OK. The backend must
+    // retry and connect — without this, no cubekit app could launch supervised.
+    let mock = Mock::start(MockConfig {
+        register_ebadreq_retries: 3,
+        ..MockConfig::default()
+    });
+    let _backend = mock
+        .backend()
+        .expect("register should succeed after a few EBADREQ retries");
+    assert!(
+        wait_until(|| mock.state.lock().unwrap().buffers.len() == 3, Duration::from_secs(2)),
+        "the three buffers registered once register finally succeeded"
+    );
 }
 
 #[test]

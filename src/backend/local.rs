@@ -42,6 +42,10 @@ use crate::topo::{STRIP_HEIGHT, STRIP_WIDTH};
 
 /// Number of buffers in the present ring (cubekit-spec §4.1).
 const NUM_BUFFERS: u32 = 3;
+/// How many times to retry a `register` that fails with EBADREQ while cubed
+/// waits for the supervised unit's MainPID (SDS §5.2). 10 × 50 ms ≈ 0.5 s.
+const REGISTER_ATTEMPTS: u32 = 10;
+const REGISTER_RETRY_DELAY: Duration = Duration::from_millis(50);
 const STRIDE: u32 = STRIP_WIDTH * 2; // RGB565 = 2 bytes/px
 /// Bytes in one frame buffer (RGB565, 384×64).
 const BUFFER_SIZE: u32 = STRIDE * STRIP_HEIGHT;
@@ -305,28 +309,46 @@ async fn setup(
         );
     }
 
-    // register.
-    send_json(
-        &conn,
-        &Request::Register {
-            id: 2,
-            name: name.to_owned(),
-            mode: mode.to_owned(),
-            session_token: None,
-        },
-    )
-    .await?;
-    let reg = recv_response(&conn).await?;
-    if let ResponseBody::Error { error } = &reg.body
-        && error.code == CubeErrno::EBADREQ
-    {
+    // register. A supervised register transiently fails with EBADREQ while
+    // `cubed` waits for systemd to publish the launched unit's MainPID, which it
+    // checks against the connection's peer PID (SDS §5.2). cubekit apps start
+    // fast and often register before that PID is known, so retry briefly; the
+    // race clears within a few tens of milliseconds once MainPID is published.
+    let mut last_detail: Option<String> = None;
+    let mut registered = false;
+    for _ in 0..REGISTER_ATTEMPTS {
+        send_json(
+            &conn,
+            &Request::Register {
+                id: 2,
+                name: name.to_owned(),
+                mode: mode.to_owned(),
+                session_token: None,
+            },
+        )
+        .await?;
+        let reg = recv_response(&conn).await?;
+        match &reg.body {
+            ResponseBody::Error { error } if error.code == CubeErrno::EBADREQ => {
+                last_detail = Some(error.message.clone());
+                tokio::time::sleep(REGISTER_RETRY_DELAY).await;
+            }
+            _ => {
+                expect_ok(reg, "register")?;
+                registered = true;
+                break;
+            }
+        }
+    }
+    if !registered {
         bail!(
-            "cubed rejected register with EBADREQ — the app is not running as the \
-             `cube-app` user. For a dev run on the Pi, launch it with \
-             `sudo -u cube-app CUBE_REGISTER_MODE=dev <binary>`."
+            "cubed rejected register with EBADREQ after {REGISTER_ATTEMPTS} attempts \
+             ({}). Either the app is not running as the `cube-app` user (for a dev \
+             run: `sudo -u cube-app CUBE_REGISTER_MODE=dev <binary>`), or cubed never \
+             published the supervised unit's MainPID.",
+            last_detail.as_deref().unwrap_or("no detail")
         );
     }
-    expect_ok(reg, "register")?;
 
     // Register the three sealed memfd buffers via SCM_RIGHTS.
     let mut memfds = Vec::with_capacity(NUM_BUFFERS as usize);
