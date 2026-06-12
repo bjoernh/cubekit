@@ -121,7 +121,7 @@ impl Face {
 
     /// The face's local world frame: `(screen-right, screen-down, outward-normal)`,
     /// each a unit vector. The libcube *inward* normal is `cross(r, d) = -n`.
-    const fn frame(self) -> (Vec3, Vec3, Vec3) {
+    pub(crate) const fn frame(self) -> (Vec3, Vec3, Vec3) {
         // Unit basis vectors as const-friendly literals.
         const PX: Vec3 = Vec3::new(1.0, 0.0, 0.0);
         const NX: Vec3 = Vec3::new(-1.0, 0.0, 0.0);
@@ -479,7 +479,7 @@ fn world_dir_in_face(face: Face, w: Vec3) -> Dir {
 }
 
 /// The CCW rotation that maps heading `from` onto heading `to`.
-fn rotation_between(from: Dir, to: Dir) -> Rotation {
+pub(crate) fn rotation_between(from: Dir, to: Dir) -> Rotation {
     for t in 0u8..4 {
         if Rotation::from_turns(t).apply(from) == to {
             return Rotation::from_turns(t);
