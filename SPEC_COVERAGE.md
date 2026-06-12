@@ -36,7 +36,7 @@ should always reflect the current state of the workspace's test suite.
 | §11 | Crate layout, dependencies, packaging | `templates/cubekit-app/` (debian/rules host-emit metadata + arm64 cross-build, SDS install layout); verified an external app depending only on `cubekit` compiles (macro paths routed through `__private`) and emits manifest/schema/drop-in | DONE |
 | §13 examples | Example apps as templates | `examples/{sand,snake,ha_board}.rs` (+ `dashboard`): each builds, emits metadata, smoke-runs through the loop; `ha_board` manifest grants network and round-trips through `cube_config::load_manifest` | DONE |
 | §13 K1 | Fallback loop acceptance | `tests/k1_accept.rs` (loop hosts admin socket; set over socket reaches frames; describe); `examples/dashboard.rs` builds + runs under xvfb (§14.1 winit/softbuffer viable, no SDL) | DONE |
-| §13 K2 | Local on vkms/Pi acceptance | | TODO |
-| §13 K3 | Remote acceptance | unit-level in `tests/remote_backend.rs` (dropped-storm no-stall = K3 criterion); dev-box→Pi hardware run TODO | PARTIAL |
-| §13 K4 | Lifecycle against cubed v6 acceptance | | TODO |
+| §13 K2 | Local on vkms/Pi acceptance | code green (8 mock tests); on-Pi run pending an arm64 build (no Rust on Pi / no local cross-toolchain) — see `HARDWARE-ACCEPTANCE.md` | PENDING-HW |
+| §13 K3 | Remote acceptance | `tests/remote_backend.rs` (no-stall) + **hardware-validated**: real cubed v6 accepted hello/register/CUBH and bound the stream (`HARDWARE-ACCEPTANCE.md`); display-focus equivalence pending (max_resident=1) | VALIDATED |
+| §13 K4 | Lifecycle against cubed v6 acceptance | state machine green (`tests/run.rs`); on-Pi run pending arm64 build + `max_resident≥2` — see `HARDWARE-ACCEPTANCE.md` | PENDING-HW |
 | §14 | Open questions | `OPEN_QUESTIONS.md` (14.1 winit + 14.5 file-watch resolved; 14.2 beat / 14.3 splat / 14.4 gamma recorded, freeze at K2/K3) | RECORDED |
