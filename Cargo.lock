@@ -499,6 +499,7 @@ dependencies = [
  "nix 0.29.0",
  "proptest",
  "rustfft",
+ "semver",
  "serde",
  "serde_json",
  "softbuffer",
