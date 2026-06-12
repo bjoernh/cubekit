@@ -511,9 +511,21 @@ pub fn run_app<A: App>(info: AppInfo) -> anyhow::Result<()> {
                 )
             }
         }
-        BackendKind::Local => anyhow::bail!(
-            "the 'local' backend is not yet implemented (Phase 2.1)"
-        ),
+        BackendKind::Local => {
+            #[cfg(feature = "local")]
+            {
+                let backend = crate::backend::local::LocalBackend::new(info.name)?;
+                run_with_backend::<A, _>(info, backend)
+            }
+            #[cfg(not(feature = "local"))]
+            {
+                let _ = info;
+                anyhow::bail!(
+                    "the 'local' backend was selected but is not compiled in \
+                     (enable the 'local' feature)"
+                )
+            }
+        }
         BackendKind::Remote => anyhow::bail!(
             "the 'remote' backend is not yet implemented (Phase 2.2)"
         ),
