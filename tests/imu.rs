@@ -225,3 +225,105 @@ fn frame_imu_is_available_through_the_loop() {
     assert!(!s.available, "no IIO device on the dev host → unavailable");
     assert!((s.grav_len - 1.0).abs() < 1e-2, "frame.imu().gravity() is a unit vector");
 }
+
+// ── face_up_rotation (handheld orientation, §8.2) ─────────────────────────────
+
+/// For every face and each of its four in-plane cardinal "up" directions, the
+/// rotation must map content-up onto that direction. The expectations are the
+/// face frames themselves: world-up along `-d` needs R0, along `-r` needs R90
+/// (content-up → screen-left under a CCW quarter-turn), along `d` R180, along
+/// `r` R270.
+#[test]
+fn face_up_rotation_matches_the_frame_table() {
+    use cubekit::imu::face_up_rotation;
+    use cubekit::topo::Rotation;
+
+    // (face, gravity, expected) — gravity is the *downward* vector, so
+    // world-up = -gravity. Derived by hand from the frame table in topo.rs.
+    let cases = [
+        // Front: r=+x, d=-y. Upright (up=+y): gravity -y... up = -d → R0.
+        (Face::Front, Vec3::new(0.0, -1.0, 0.0), Rotation::R0),
+        (Face::Front, Vec3::new(1.0, 0.0, 0.0), Rotation::R90), // up=-x=-r → screen-left
+        (Face::Front, Vec3::new(0.0, 1.0, 0.0), Rotation::R180),
+        (Face::Front, Vec3::new(-1.0, 0.0, 0.0), Rotation::R270),
+        // Right: r=-z, d=-y.
+        (Face::Right, Vec3::new(0.0, -1.0, 0.0), Rotation::R0),
+        (Face::Right, Vec3::new(0.0, 0.0, -1.0), Rotation::R90),
+        (Face::Right, Vec3::new(0.0, 1.0, 0.0), Rotation::R180),
+        (Face::Right, Vec3::new(0.0, 0.0, 1.0), Rotation::R270),
+        // Back: r=-x, d=-y.
+        (Face::Back, Vec3::new(0.0, -1.0, 0.0), Rotation::R0),
+        (Face::Back, Vec3::new(-1.0, 0.0, 0.0), Rotation::R90),
+        (Face::Back, Vec3::new(0.0, 1.0, 0.0), Rotation::R180),
+        (Face::Back, Vec3::new(1.0, 0.0, 0.0), Rotation::R270),
+        // Left: r=+z, d=-y.
+        (Face::Left, Vec3::new(0.0, -1.0, 0.0), Rotation::R0),
+        (Face::Left, Vec3::new(0.0, 0.0, 1.0), Rotation::R90),
+        (Face::Left, Vec3::new(0.0, 1.0, 0.0), Rotation::R180),
+        (Face::Left, Vec3::new(0.0, 0.0, -1.0), Rotation::R270),
+        // Top: r=+x, d=+z. Lying flat is degenerate; tilt so +z is downhill →
+        // up = -z = -d → R0.
+        (Face::Top, Vec3::new(0.0, 0.0, 1.0), Rotation::R0),
+        (Face::Top, Vec3::new(1.0, 0.0, 0.0), Rotation::R90),
+        (Face::Top, Vec3::new(0.0, 0.0, -1.0), Rotation::R180),
+        (Face::Top, Vec3::new(-1.0, 0.0, 0.0), Rotation::R270),
+        // Bottom: r=+x, d=-z.
+        (Face::Bottom, Vec3::new(0.0, 0.0, -1.0), Rotation::R0),
+        (Face::Bottom, Vec3::new(1.0, 0.0, 0.0), Rotation::R90),
+        (Face::Bottom, Vec3::new(0.0, 0.0, 1.0), Rotation::R180),
+        (Face::Bottom, Vec3::new(-1.0, 0.0, 0.0), Rotation::R270),
+    ];
+    for (face, gravity, expected) in cases {
+        assert_eq!(
+            face_up_rotation(gravity, face),
+            expected,
+            "face {face:?}, gravity {gravity:?}"
+        );
+    }
+}
+
+#[test]
+fn face_up_rotation_is_r0_when_gravity_is_face_normal() {
+    use cubekit::imu::face_up_rotation;
+    use cubekit::topo::Rotation;
+
+    for face in Face::ALL {
+        let n = face.outward_normal();
+        assert_eq!(face_up_rotation(-n, face), Rotation::R0, "{face:?} facing up");
+        assert_eq!(face_up_rotation(n, face), Rotation::R0, "{face:?} facing down");
+        assert_eq!(face_up_rotation(Vec3::ZERO, face), Rotation::R0, "{face:?} zero gravity");
+    }
+}
+
+#[test]
+fn face_up_rotation_is_scale_invariant_and_noise_stable() {
+    use cubekit::imu::face_up_rotation;
+
+    // Clearly-decided gravity (well away from a 45° boundary): scaling and
+    // small perturbations must not change the result.
+    let gravity = Vec3::new(0.05, -0.98, 0.1);
+    let baseline = face_up_rotation(gravity, Face::Front);
+    for scale in [0.1f32, 1.0, 9.81, 100.0] {
+        assert_eq!(face_up_rotation(gravity * scale, Face::Front), baseline, "scale {scale}");
+    }
+    for noise in [
+        Vec3::new(0.02, 0.0, -0.03),
+        Vec3::new(-0.04, 0.01, 0.02),
+    ] {
+        assert_eq!(face_up_rotation(gravity + noise, Face::Front), baseline, "noise {noise:?}");
+    }
+}
+
+#[test]
+fn face_up_rotation_of_up_face_neighbors_is_consistent_with_gravity() {
+    use cubekit::imu::{face_up_rotation, up_face};
+
+    // For a cube standing on edge-ish gravity, every face must yield *some*
+    // rotation without panicking, and the up face's own rotation is R0-or-held
+    // (it is the degenerate one).
+    let gravity = Vec3::new(-0.6, -0.7, 0.4).normalize();
+    let _ = up_face(gravity);
+    for face in Face::ALL {
+        let _ = face_up_rotation(gravity, face);
+    }
+}

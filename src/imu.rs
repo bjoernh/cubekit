@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use glam::{Quat, Vec3};
 
-use crate::topo::Face;
+use crate::topo::{Dir, Face, Rotation};
 
 /// Gravity low-pass time constant (seconds). Long enough that a brief jolt leaks
 /// almost entirely into [`acceleration`](ImuState::acceleration) rather than
@@ -116,6 +116,39 @@ pub fn up_face(gravity: Vec3) -> Face {
         }
     }
     best
+}
+
+/// The counter-clockwise rotation that makes content rendered on `face` appear
+/// upright — i.e. content-up points toward world-up (`-gravity`) — when passed
+/// to a render viewport (e.g. `render::surface::Viewport::rotation`).
+///
+/// Picks the in-plane cardinal direction of `face` most aligned with world-up
+/// and returns the rotation mapping [`Dir::Up`] onto it. When gravity is
+/// (near-)normal to the face — the face lies roughly horizontal and no
+/// in-plane direction is meaningfully "up" — it returns [`Rotation::R0`];
+/// callers tracking handheld orientation should hold their previous value
+/// instead (hysteresis), as the result flips easily in that regime.
+#[must_use]
+pub fn face_up_rotation(gravity: Vec3, face: Face) -> Rotation {
+    // Fraction of |up| the in-plane component must reach before the result is
+    // meaningful; below it the face is (near-)horizontal.
+    const IN_PLANE_EPS: f32 = 0.2;
+
+    let up = -gravity;
+    let (r, d, _) = face.frame();
+    let (ru, du) = (r.dot(up), d.dot(up));
+    // `<=` so a zero gravity vector (0 ≤ 0) is degenerate too.
+    if ru.abs().max(du.abs()) <= IN_PLANE_EPS * up.length() {
+        return Rotation::R0;
+    }
+    let best = if ru.abs() >= du.abs() {
+        if ru > 0.0 { Dir::Right } else { Dir::Left }
+    } else if du > 0.0 {
+        Dir::Down
+    } else {
+        Dir::Up
+    };
+    crate::topo::rotation_between(Dir::Up, best)
 }
 
 // ── pure estimator ──────────────────────────────────────────────────────────
@@ -297,6 +330,12 @@ impl<'a> ImuView<'a> {
     #[must_use]
     pub fn shake(&self) -> Option<ShakeEvent> {
         self.state.shake()
+    }
+
+    /// [`face_up_rotation`] for the current gravity estimate.
+    #[must_use]
+    pub fn face_up_rotation(&self, face: Face) -> Rotation {
+        face_up_rotation(self.gravity(), face)
     }
 }
 
