@@ -111,6 +111,14 @@ impl Face {
         }
     }
 
+    /// The face's outward unit normal in the world frame. Consistent with
+    /// [`Face::frame`]: it is the third component of the local frame, so
+    /// `up_face(-face.outward_normal()) == face` for every face (cubekit-spec §8.2).
+    #[must_use]
+    pub fn outward_normal(self) -> Vec3 {
+        self.frame().2
+    }
+
     /// The face's local world frame: `(screen-right, screen-down, outward-normal)`,
     /// each a unit vector. The libcube *inward* normal is `cross(r, d) = -n`.
     const fn frame(self) -> (Vec3, Vec3, Vec3) {

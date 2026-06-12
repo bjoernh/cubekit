@@ -13,6 +13,7 @@ pub mod app;
 pub mod audio;
 pub mod backend;
 pub mod emit;
+pub mod imu;
 pub mod input;
 pub mod params;
 pub mod persistence;

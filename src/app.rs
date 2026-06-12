@@ -266,6 +266,7 @@ pub struct Frame<'a, P: Params> {
     dt_raw: Duration,
     elapsed: Duration,
     frame_index: u64,
+    imu: crate::imu::ImuView<'a>,
     #[cfg(feature = "audio")]
     audio: Option<Arc<crate::audio::AudioSnapshot>>,
 }
@@ -356,6 +357,14 @@ impl<P: Params> Frame<'_, P> {
         0.0
     }
 
+    /// The IMU view for this frame (cubekit-spec §8.2). Total even with no
+    /// device: a static fallback reports `available() == false` with a unit
+    /// downward gravity (see [`crate::imu::ImuView`]).
+    #[must_use]
+    pub fn imu(&self) -> crate::imu::ImuView<'_> {
+        self.imu
+    }
+
     /// The latest audio analysis snapshot for this frame (cubekit-spec §8.3).
     /// Total even with no active capture (see [`crate::audio::AudioView`]).
     #[cfg(feature = "audio")]
@@ -424,6 +433,8 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
     let mut joystick = Joystick::new(0.15);
     let mut toasts = ToastQueue::new();
     let mut strip = Strip::new();
+    // IMU is core (not opt-in, not feature-gated): detect once, poll per frame.
+    let mut imu_source = crate::imu::ImuSource::detect();
     let mut frame_index: u64 = 0;
     let start = Instant::now();
     let mut last_frame = start;
@@ -468,6 +479,10 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
             let dt = clamp_dt(dt_raw, frame_period(ctx.fps));
             let elapsed = now.duration_since(start);
 
+            // Advance the IMU estimator with this frame's delta before the view
+            // is built (no-op on the dev host, where there is no IIO device).
+            imu_source.poll(dt.as_secs_f32());
+
             {
                 let mut frame = Frame {
                     strip: &mut strip,
@@ -478,6 +493,7 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
                     dt_raw,
                     elapsed,
                     frame_index,
+                    imu: crate::imu::ImuView::new(imu_source.state()),
                     #[cfg(feature = "audio")]
                     audio: ctx.audio.as_ref().map(crate::audio::AudioCapture::latest),
                 };
