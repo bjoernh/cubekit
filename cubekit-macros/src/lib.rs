@@ -422,14 +422,14 @@ fn gen_default(name: &Ident, fields: &[FieldInfo]) -> TokenStream2 {
 /// `ParamType::X` path for a field kind.
 fn param_type_tokens(kind: FieldKind) -> TokenStream2 {
     match kind {
-        FieldKind::Bool => quote! { ::cube_config::ParamType::Bool },
-        FieldKind::Int => quote! { ::cube_config::ParamType::Int },
-        FieldKind::Float32 | FieldKind::Float64 => quote! { ::cube_config::ParamType::Float },
-        FieldKind::Str => quote! { ::cube_config::ParamType::String },
-        FieldKind::Enum => quote! { ::cube_config::ParamType::Enum },
-        FieldKind::Color => quote! { ::cube_config::ParamType::Color },
-        FieldKind::Vec2 => quote! { ::cube_config::ParamType::Vec2 },
-        FieldKind::Vec3 => quote! { ::cube_config::ParamType::Vec3 },
+        FieldKind::Bool => quote! { ::cubekit::__private::cube_config::ParamType::Bool },
+        FieldKind::Int => quote! { ::cubekit::__private::cube_config::ParamType::Int },
+        FieldKind::Float32 | FieldKind::Float64 => quote! { ::cubekit::__private::cube_config::ParamType::Float },
+        FieldKind::Str => quote! { ::cubekit::__private::cube_config::ParamType::String },
+        FieldKind::Enum => quote! { ::cubekit::__private::cube_config::ParamType::Enum },
+        FieldKind::Color => quote! { ::cubekit::__private::cube_config::ParamType::Color },
+        FieldKind::Vec2 => quote! { ::cubekit::__private::cube_config::ParamType::Vec2 },
+        FieldKind::Vec3 => quote! { ::cubekit::__private::cube_config::ParamType::Vec3 },
     }
 }
 
@@ -437,7 +437,7 @@ fn param_type_tokens(kind: FieldKind) -> TokenStream2 {
 /// `ParamValue` variant.
 fn to_param_value(kind: FieldKind, expr: &TokenStream2) -> TokenStream2 {
     match kind {
-        FieldKind::Bool => quote! { ::cube_proto::ParamValue::Bool(#expr) },
+        FieldKind::Bool => quote! { ::cubekit::__private::cube_proto::ParamValue::Bool(#expr) },
         FieldKind::Int => {
             // `i64::from` only exists for i8/i16/i32 (and u8/u16/u32), so it
             // fails to compile for u64/usize/isize. `i64::try_from` is defined
@@ -445,27 +445,27 @@ fn to_param_value(kind: FieldKind, expr: &TokenStream2) -> TokenStream2 {
             // genuinely out-of-i64-range runtime value, which we surface as an
             // explicit panic.
             quote! {
-                ::cube_proto::ParamValue::Int(
+                ::cubekit::__private::cube_proto::ParamValue::Int(
                     i64::try_from(#expr)
                         .expect("integer parameter value out of i64 range")
                 )
             }
         }
         FieldKind::Float32 => {
-            quote! { ::cube_proto::ParamValue::Float(f64::from(#expr)) }
+            quote! { ::cubekit::__private::cube_proto::ParamValue::Float(f64::from(#expr)) }
         }
-        FieldKind::Float64 => quote! { ::cube_proto::ParamValue::Float(#expr) },
-        FieldKind::Str => quote! { ::cube_proto::ParamValue::String((#expr).clone()) },
+        FieldKind::Float64 => quote! { ::cubekit::__private::cube_proto::ParamValue::Float(#expr) },
+        FieldKind::Str => quote! { ::cubekit::__private::cube_proto::ParamValue::String((#expr).clone()) },
         FieldKind::Enum => {
             quote! {
-                ::cube_proto::ParamValue::Enum(
+                ::cubekit::__private::cube_proto::ParamValue::Enum(
                     ::cubekit::params::ParamEnum::as_param_str(#expr).to_string()
                 )
             }
         }
-        FieldKind::Color => quote! { ::cube_proto::ParamValue::Color(#expr) },
-        FieldKind::Vec2 => quote! { ::cube_proto::ParamValue::Vec2(#expr) },
-        FieldKind::Vec3 => quote! { ::cube_proto::ParamValue::Vec3(#expr) },
+        FieldKind::Color => quote! { ::cubekit::__private::cube_proto::ParamValue::Color(#expr) },
+        FieldKind::Vec2 => quote! { ::cubekit::__private::cube_proto::ParamValue::Vec2(#expr) },
+        FieldKind::Vec3 => quote! { ::cubekit::__private::cube_proto::ParamValue::Vec3(#expr) },
     }
 }
 
@@ -478,15 +478,15 @@ fn schema_scalar(kind: FieldKind, expr: &Expr) -> TokenStream2 {
         // (u64/usize/isize) compile; the schema default/min/max/step exprs are
         // const-ish literals well within i64 range in practice.
         FieldKind::Int => quote! {
-            ::cube_proto::ParamValue::Int(
+            ::cubekit::__private::cube_proto::ParamValue::Int(
                 i64::try_from(#expr_ts).expect("integer parameter value out of i64 range")
             )
         },
-        FieldKind::Float32 => quote! { ::cube_proto::ParamValue::Float(f64::from(#expr_ts as f32)) },
-        FieldKind::Float64 => quote! { ::cube_proto::ParamValue::Float(#expr_ts as f64) },
+        FieldKind::Float32 => quote! { ::cubekit::__private::cube_proto::ParamValue::Float(f64::from(#expr_ts as f32)) },
+        FieldKind::Float64 => quote! { ::cubekit::__private::cube_proto::ParamValue::Float(#expr_ts as f64) },
         // String literal defaults (`"..."`) are `&str`; coerce to `String`.
         FieldKind::Str => quote! {
-            ::cube_proto::ParamValue::String(::std::string::ToString::to_string(&(#expr_ts)))
+            ::cubekit::__private::cube_proto::ParamValue::String(::std::string::ToString::to_string(&(#expr_ts)))
         },
         // Other non-numeric kinds use their own default expression directly.
         _ => to_param_value(kind, &expr_ts),
@@ -535,7 +535,7 @@ fn gen_params(name: &Ident, schema_version: u32, fields: &[FieldInfo]) -> TokenS
         quote! {
             params.insert(
                 #key.to_string(),
-                ::cube_config::ParamDef {
+                ::cubekit::__private::cube_config::ParamDef {
                     key: #key.to_string(),
                     ty: #ty,
                     default: #default,
@@ -547,7 +547,7 @@ fn gen_params(name: &Ident, schema_version: u32, fields: &[FieldInfo]) -> TokenS
                     readonly: #readonly,
                     shareable: #shareable,
                     enum_values: #enum_values,
-                    ui: ::cube_config::UiMeta {
+                    ui: ::cubekit::__private::cube_config::UiMeta {
                         group: #group,
                         label: #label,
                         description: #description,
@@ -584,11 +584,11 @@ fn gen_params(name: &Ident, schema_version: u32, fields: &[FieldInfo]) -> TokenS
         impl ::cubekit::params::Params for #name {
             const SCHEMA_VERSION: u32 = #schema_version;
 
-            fn schema(app: &str) -> ::cube_config::Schema {
-                let mut params: ::cubekit::__private::IndexMap<String, ::cube_config::ParamDef> =
+            fn schema(app: &str) -> ::cubekit::__private::cube_config::Schema {
+                let mut params: ::cubekit::__private::IndexMap<String, ::cubekit::__private::cube_config::ParamDef> =
                     ::cubekit::__private::IndexMap::new();
                 #( #param_defs )*
-                ::cube_config::Schema {
+                ::cubekit::__private::cube_config::Schema {
                     app: app.to_string(),
                     schema_version: #schema_version,
                     params,
@@ -599,21 +599,21 @@ fn gen_params(name: &Ident, schema_version: u32, fields: &[FieldInfo]) -> TokenS
                 &[ #( #keys_lit ),* ]
             }
 
-            fn get(&self, key: &str) -> ::core::option::Option<::cube_proto::ParamValue> {
+            fn get(&self, key: &str) -> ::core::option::Option<::cubekit::__private::cube_proto::ParamValue> {
                 match key {
                     #( #get_arms )*
                     _ => ::core::option::Option::None,
                 }
             }
 
-            fn all(&self) -> ::std::vec::Vec<(&'static str, ::cube_proto::ParamValue)> {
+            fn all(&self) -> ::std::vec::Vec<(&'static str, ::cubekit::__private::cube_proto::ParamValue)> {
                 ::std::vec![ #( #all_entries ),* ]
             }
 
             fn set(
                 &mut self,
                 key: &str,
-                value: ::cube_proto::ParamValue,
+                value: ::cubekit::__private::cube_proto::ParamValue,
             ) -> ::core::result::Result<(), ::cubekit::params::ParamError> {
                 match key {
                     #( #set_arms )*
@@ -673,7 +673,7 @@ fn set_arm(f: &FieldInfo) -> TokenStream2 {
     let body = match f.kind {
         FieldKind::Bool => quote! {
             match value {
-                ::cube_proto::ParamValue::Bool(b) => { self.#ident = b; }
+                ::cubekit::__private::cube_proto::ParamValue::Bool(b) => { self.#ident = b; }
                 _ => return type_mismatch(#key),
             }
         },
@@ -681,7 +681,7 @@ fn set_arm(f: &FieldInfo) -> TokenStream2 {
             let clamp = clamp_int(f);
             quote! {
                 match value {
-                    ::cube_proto::ParamValue::Int(v) => {
+                    ::cubekit::__private::cube_proto::ParamValue::Int(v) => {
                         let v = #clamp;
                         self.#ident = v as #ty;
                     }
@@ -693,7 +693,7 @@ fn set_arm(f: &FieldInfo) -> TokenStream2 {
             let clamp = clamp_float(f);
             quote! {
                 match value {
-                    ::cube_proto::ParamValue::Float(v) => {
+                    ::cubekit::__private::cube_proto::ParamValue::Float(v) => {
                         let v = #clamp;
                         self.#ident = v as f32;
                     }
@@ -705,7 +705,7 @@ fn set_arm(f: &FieldInfo) -> TokenStream2 {
             let clamp = clamp_float(f);
             quote! {
                 match value {
-                    ::cube_proto::ParamValue::Float(v) => {
+                    ::cubekit::__private::cube_proto::ParamValue::Float(v) => {
                         let v = #clamp;
                         self.#ident = v;
                     }
@@ -715,13 +715,13 @@ fn set_arm(f: &FieldInfo) -> TokenStream2 {
         }
         FieldKind::Str => quote! {
             match value {
-                ::cube_proto::ParamValue::String(s) => { self.#ident = s; }
+                ::cubekit::__private::cube_proto::ParamValue::String(s) => { self.#ident = s; }
                 _ => return type_mismatch(#key),
             }
         },
         FieldKind::Enum => quote! {
             match value {
-                ::cube_proto::ParamValue::Enum(s) => {
+                ::cubekit::__private::cube_proto::ParamValue::Enum(s) => {
                     match <#ty as ::cubekit::params::ParamEnum>::from_param_str(&s) {
                         ::core::option::Option::Some(v) => { self.#ident = v; }
                         ::core::option::Option::None => {
@@ -739,19 +739,19 @@ fn set_arm(f: &FieldInfo) -> TokenStream2 {
         },
         FieldKind::Color => quote! {
             match value {
-                ::cube_proto::ParamValue::Color(c) => { self.#ident = c; }
+                ::cubekit::__private::cube_proto::ParamValue::Color(c) => { self.#ident = c; }
                 _ => return type_mismatch(#key),
             }
         },
         FieldKind::Vec2 => quote! {
             match value {
-                ::cube_proto::ParamValue::Vec2(v) => { self.#ident = v; }
+                ::cubekit::__private::cube_proto::ParamValue::Vec2(v) => { self.#ident = v; }
                 _ => return type_mismatch(#key),
             }
         },
         FieldKind::Vec3 => quote! {
             match value {
-                ::cube_proto::ParamValue::Vec3(v) => { self.#ident = v; }
+                ::cubekit::__private::cube_proto::ParamValue::Vec3(v) => { self.#ident = v; }
                 _ => return type_mismatch(#key),
             }
         },

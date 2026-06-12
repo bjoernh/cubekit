@@ -7,6 +7,11 @@
 //!
 //! This crate is currently a scaffold; functional modules are added in later phases.
 
+// Lets the `#[derive(Params)]` / `#[derive(ParamEnum)]` macros' `::cubekit::…`
+// paths resolve when the derive is used *inside* this crate (the macros target
+// external app crates, where `::cubekit` is the SDK dependency).
+extern crate self as cubekit;
+
 pub mod adminsock;
 pub mod app;
 #[cfg(feature = "audio")]
@@ -26,8 +31,16 @@ pub use app::{run_app, run_with_backend, App, AppInfo, Ctx, Frame};
 pub use cubekit_macros::{main, ParamEnum, Params};
 
 /// Implementation details used by the derive macros. Not part of the public API.
+///
+/// The `#[derive(Params)]` / `#[derive(ParamEnum)]` macros reference these
+/// re-exports (e.g. `::cubekit::__private::cube_proto`) rather than bare
+/// `::cube_proto` / `::cube_config` paths, so an app crate that derives `Params`
+/// does NOT need to depend on the SDK's transitive `cube-proto` / `cube-config`
+/// crates directly — depending on `cubekit` is enough.
 #[doc(hidden)]
 pub mod __private {
+    pub use cube_config;
+    pub use cube_proto;
     pub use indexmap::IndexMap;
 }
 
