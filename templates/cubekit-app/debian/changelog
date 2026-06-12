@@ -1,0 +1,6 @@
+cube-app-template (0.1.0) trixie; urgency=medium
+
+  * Initial cubekit app packaging template: host-emit metadata + arm64
+    cross-build, installed to the SDS /usr/share/cube/apps/<name>/ layout.
+
+ -- Björn Hauffe <oss@64b.de>  Fri, 12 Jun 2026 00:00:00 +0000

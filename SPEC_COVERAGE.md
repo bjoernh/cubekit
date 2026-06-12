@@ -33,7 +33,7 @@ should always reflect the current state of the workspace's test suite.
 | §9.3 | Persistence | `tests/persistence.rs` (XDG paths, schema-default fallback, save/load roundtrip, flock mutual exclusion, paused-time debounce idle-flush + forced flush on stop) | DONE |
 | §9.4 | Schema, manifest, and unit-drop-in emission | `tests/emit.rs` (schema+manifest round-trip via cube_config loaders, network drop-in iff requires.network) | DONE |
 | §10 | The fallback admin socket | `tests/adminsock.rs` (hello/describe/get/set roundtrip, error-code parity ETYPE/EREADONLY/ENOKEY, subscribe->param.changed, preset save/list/load/delete, EUNKNOWN) | DONE |
-| §11 | Crate layout, dependencies, packaging | | TODO |
+| §11 | Crate layout, dependencies, packaging | `templates/cubekit-app/` (debian/rules host-emit metadata + arm64 cross-build, SDS install layout); verified an external app depending only on `cubekit` compiles (macro paths routed through `__private`) and emits manifest/schema/drop-in | DONE |
 | §13 examples | Example apps as templates | `examples/{sand,snake,ha_board}.rs` (+ `dashboard`): each builds, emits metadata, smoke-runs through the loop; `ha_board` manifest grants network and round-trips through `cube_config::load_manifest` | DONE |
 | §13 K1 | Fallback loop acceptance | `tests/k1_accept.rs` (loop hosts admin socket; set over socket reaches frames; describe); `examples/dashboard.rs` builds + runs under xvfb (§14.1 winit/softbuffer viable, no SDL) | DONE |
 | §13 K2 | Local on vkms/Pi acceptance | | TODO |

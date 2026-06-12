@@ -1,0 +1,6 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: cube-app-template
+
+Files: *
+Copyright: 2026 Björn Hauffe <oss@64b.de>
+License: MIT or Apache-2.0

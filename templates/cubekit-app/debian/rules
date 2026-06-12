@@ -1,0 +1,65 @@
+#!/usr/bin/make -f
+# Package a cubekit (Rust) Cube 2.0 app.
+#
+# Two-stage build (cubekit-spec §9.4, §11.2):
+#   1. HOST build + metadata emission — the app binary, compiled for the *build*
+#      architecture, is run with --cubekit-emit-{schema,manifest,systemd}. This
+#      is pure const metadata (#[cubekit::main] forces AppInfo into const
+#      context), so it NEVER needs qemu and never touches a backend.
+#   2. CROSS build — the shipped binary is compiled for the Pi (arm64).
+#
+# Install layout (SDS §7.2 / cubekit-spec §11.2):
+#   /usr/share/cube/apps/<name>/<name>          the arm64 binary
+#   /usr/share/cube/apps/<name>/schema.toml     emitted parameter schema
+#   /usr/share/cube/apps/<name>/manifest.toml   emitted manifest
+#   /usr/lib/systemd/system/cube-app@<name>.service.d/50-network.conf
+#                                               emitted iff [requires] network
+
+include /usr/share/dpkg/architecture.mk
+
+# Rename APP for your app — it MUST equal the manifest's [app] name.
+APP := cube-app-template
+CROSS_TARGET := aarch64-unknown-linux-gnu
+
+DESTDIR := debian/$(APP)
+APPDIR := $(DESTDIR)/usr/share/cube/apps/$(APP)
+DROPINDIR := $(DESTDIR)/usr/lib/systemd/system/cube-app@$(APP).service.d
+EMITDIR := debian/emit
+
+# Keep cargo's registry/build state inside the build tree (sandbox-friendly).
+export CARGO_HOME ?= $(CURDIR)/debian/cargo
+# The aarch64 cross linker (the cube-system build image provides this toolchain).
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER ?= aarch64-linux-gnu-gcc
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	# 1. Host build + metadata emission (build arch; no qemu).
+	cargo build --release --bin $(APP)
+	mkdir -p $(EMITDIR)
+	target/release/$(APP) --cubekit-emit-schema   > $(EMITDIR)/schema.toml
+	target/release/$(APP) --cubekit-emit-manifest > $(EMITDIR)/manifest.toml
+	target/release/$(APP) --cubekit-emit-systemd  > $(EMITDIR)/50-network.conf
+	# 2. Cross build the shipped binary for the Pi.
+	rustup target add $(CROSS_TARGET) 2>/dev/null || true
+	cargo build --release --target $(CROSS_TARGET) --bin $(APP)
+
+override_dh_auto_install:
+	install -d $(APPDIR)
+	install -m0755 target/$(CROSS_TARGET)/release/$(APP) $(APPDIR)/$(APP)
+	install -m0644 $(EMITDIR)/schema.toml   $(APPDIR)/schema.toml
+	install -m0644 $(EMITDIR)/manifest.toml $(APPDIR)/manifest.toml
+	# Ship the network drop-in only if the app asked for network — emission
+	# prints nothing for an app that does not (so the file is empty).
+	if [ -s $(EMITDIR)/50-network.conf ]; then \
+	  install -d $(DROPINDIR); \
+	  install -m0644 $(EMITDIR)/50-network.conf $(DROPINDIR)/50-network.conf; \
+	fi
+
+override_dh_auto_test:
+	@echo "cubekit app tests run in the app/SDK repo, not at package-build time"
+
+override_dh_auto_clean:
+	rm -rf $(EMITDIR)
+	cargo clean || true

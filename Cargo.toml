@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = [".", "cubekit-macros"]
+# The packaging template under templates/ is a standalone app skeleton, not part
+# of the SDK workspace (it depends on cubekit as an external git/path dep).
+exclude = ["templates"]
 
 [workspace.package]
 edition = "2024"

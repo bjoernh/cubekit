@@ -1,0 +1,23 @@
+Source: cube-app-template
+Section: games
+Priority: optional
+Maintainer: Björn Hauffe <oss@64b.de>
+Build-Depends:
+ debhelper-compat (= 13),
+ cargo,
+ rustc,
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: cube-app-template
+Section: games
+Architecture: arm64
+Depends:
+ ${misc:Depends},
+ cubed (>= 2.1.0),
+Description: Cube 2.0 application built on the cubekit SDK
+ A ready-to-build starting point for Cube 2.0 LED-cube applications written in
+ Rust against the cubekit SDK. It renders a per-face label demo and shows the
+ minimal App / cubekit::main structure, schema.toml parameters emitted from the
+ derive, and the Debian packaging (host-emit + arm64 cross-build) that new apps
+ should copy.
