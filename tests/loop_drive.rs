@@ -78,7 +78,7 @@ impl Backend for ScriptedBackend {
         self.script.pop_front().unwrap_or_default()
     }
 
-    fn poll_input(&mut self) -> Vec<RawEvent> {
+    fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
         Vec::new()
     }
 

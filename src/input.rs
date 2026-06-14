@@ -220,6 +220,59 @@ impl Joystick {
     }
 }
 
+/// The number of player slots the runtime tracks (cube-gamepad spec:
+/// `max_players`, default 8). Sizes the per-player [`Players`] array.
+pub const MAX_PLAYERS: usize = 8;
+
+/// Per-player joystick state, indexed by player slot (cube-gamepad spec
+/// §"Multiplayer", §"SDK changes").
+///
+/// The runtime holds one of these (a fixed array of [`MAX_PLAYERS`]
+/// [`Joystick`]s). The control-plane backend tags each [`RawEvent`] with the
+/// originating `player`, and [`route`](Players::route) folds it into that
+/// player's joystick, so couch co-op pads stay isolated. Apps reach a pad via
+/// [`joystick`](Players::joystick) (default player `0`).
+pub struct Players {
+    players: Vec<Joystick>,
+}
+
+impl Players {
+    /// A fresh set of [`MAX_PLAYERS`] joysticks, each with the given axis
+    /// deadzone.
+    #[must_use]
+    pub fn new(deadzone: f32) -> Self {
+        Self {
+            players: (0..MAX_PLAYERS).map(|_| Joystick::new(deadzone)).collect(),
+        }
+    }
+
+    /// Start a new frame on every player's joystick (snapshot edges, clear the
+    /// per-frame event buffer).
+    pub fn begin_frame(&mut self) {
+        for j in &mut self.players {
+            j.begin_frame();
+        }
+    }
+
+    /// Fold one semantic event into player `player`'s joystick. An out-of-range
+    /// player (≥ [`MAX_PLAYERS`]) is dropped — the daemon never assigns a slot
+    /// the runtime cannot hold.
+    pub fn route(&mut self, player: u8, event: RawEvent) {
+        if let Some(j) = self.players.get_mut(player as usize) {
+            j.handle(event);
+        }
+    }
+
+    /// Player `player`'s joystick. An out-of-range player defaults to player `0`
+    /// (cube-gamepad §"SDK changes": `ctx.joystick(player)`, default `0`).
+    #[must_use]
+    pub fn joystick(&self, player: u8) -> &Joystick {
+        self.players
+            .get(player as usize)
+            .unwrap_or(&self.players[0])
+    }
+}
+
 /// Map a control-plane `input.event` (`kind`, `code`, `value`) to a semantic
 /// event. Returns `None` for reserved keys (Back/Home/Power) and unmapped codes.
 #[must_use]

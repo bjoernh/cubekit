@@ -201,7 +201,7 @@ impl super::Backend for RemoteBackend {
         self.event_rx.try_iter().collect()
     }
 
-    fn poll_input(&mut self) -> Vec<RawEvent> {
+    fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
         // Drain the local pad (priority source) for this iteration.
         let mut pad_events = Vec::new();
         let mut pad_connected = false;
@@ -216,8 +216,14 @@ impl super::Backend for RemoteBackend {
             pad_connected = gilrs.gamepads().next().is_some();
         }
         let control_events: Vec<RawEvent> = self.input_rx.try_iter().collect();
+        // The remote dev backend is a single-source priority merger (local pad
+        // XOR control plane) — couch-co-op multiplayer runs on the on-cube local
+        // backend — so its merged stream is reported as player 0.
         self.input_router
             .route(pad_connected, &pad_events, &control_events)
+            .into_iter()
+            .map(|raw| (0, raw))
+            .collect()
     }
 
     fn present(&mut self, strip: &Strip) {
@@ -606,7 +612,7 @@ fn handle_admin_line(line: &str, last_send: &Instant, chans: &IoChannels) {
                 Event::FocusLost
             });
         }
-        WireEvent::PowerState { state } => {
+        WireEvent::PowerState { state, .. } => {
             use cube_proto::event::PowerState;
             send_event(match state {
                 PowerState::Active => Event::PowerActive,
@@ -617,6 +623,15 @@ fn handle_admin_line(line: &str, last_send: &Instant, chans: &IoChannels) {
             for raw in map_input(&kind, &code, value) {
                 let _ = chans.input_tx.send(raw);
             }
+        }
+        // Per-player connect/disconnect (cube-gamepad §"Wire-format changes")
+        // and the legacy `InputDeviceState` all feed the remote merger's
+        // control-plane `Connected` edge (player tag dropped — see `poll_input`).
+        WireEvent::InputPlayerConnected { .. } => {
+            let _ = chans.input_tx.send(RawEvent::Connected(true));
+        }
+        WireEvent::InputPlayerDisconnected { .. } => {
+            let _ = chans.input_tx.send(RawEvent::Connected(false));
         }
         WireEvent::InputDeviceState { connected, .. } => {
             let _ = chans.input_tx.send(RawEvent::Connected(connected));

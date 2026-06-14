@@ -184,7 +184,7 @@ impl Backend for OneFrameThenStop {
         }
         self.script.pop_front().unwrap_or_else(|| vec![Event::Sigterm])
     }
-    fn poll_input(&mut self) -> Vec<RawEvent> {
+    fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
         Vec::new()
     }
     fn present(&mut self, _strip: &Strip) {

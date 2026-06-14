@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::backend::Backend;
-use crate::input::Joystick;
+use crate::input::{Joystick, Players};
 use crate::params::{ParamStore, Params};
 use crate::persistence;
 use crate::render::space;
@@ -260,7 +260,7 @@ pub struct VideoLatency {
 pub struct Frame<'a, P: Params> {
     strip: &'a mut Strip,
     params: Arc<P>,
-    input: &'a Joystick,
+    players: &'a Players,
     toasts: &'a mut ToastQueue,
     dt: Duration,
     dt_raw: Duration,
@@ -293,10 +293,18 @@ impl<P: Params> Frame<'_, P> {
         self.strip.pixels_mut()
     }
 
-    /// The joystick state for this frame.
+    /// Player 0's joystick state for this frame (cube-gamepad §"SDK changes":
+    /// `ctx.joystick(0)`). Most apps use this single-player accessor.
     #[must_use]
     pub fn input(&self) -> &Joystick {
-        self.input
+        self.players.joystick(0)
+    }
+
+    /// Player `player`'s joystick state for this frame (cube-gamepad
+    /// §"Multiplayer"). An out-of-range player defaults to player `0`.
+    #[must_use]
+    pub fn joystick(&self, player: u8) -> &Joystick {
+        self.players.joystick(player)
     }
 
     /// Wall time since the previous frame, clamped (§5.2).
@@ -430,7 +438,7 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
 
     // Phase 6: the frame loop.
     let mut state = RunState::new();
-    let mut joystick = Joystick::new(0.15);
+    let mut players = Players::new(0.15);
     let mut toasts = ToastQueue::new();
     let mut strip = Strip::new();
     // IMU is core (not opt-in, not feature-gated): detect once, poll per frame.
@@ -458,10 +466,12 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
         ctx.pause_causes = state.pause_causes();
         ctx.runtime.set_lifecycle(state.lifecycle());
 
-        // c. Input: fold this iteration's raw events into the joystick.
-        joystick.begin_frame();
-        for raw in backend.poll_input() {
-            joystick.handle(raw);
+        // c. Input: fold this iteration's raw events into the per-player
+        // joysticks, routed by the originating player slot (cube-gamepad
+        // §"Multiplayer").
+        players.begin_frame();
+        for (player, raw) in backend.poll_input() {
+            players.route(player, raw);
         }
 
         // d. Latest parameter snapshot for this frame.
@@ -487,7 +497,7 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
                 let mut frame = Frame {
                     strip: &mut strip,
                     params: Arc::new(snapshot.params.clone()),
-                    input: &joystick,
+                    players: &players,
                     toasts: &mut toasts,
                     dt,
                     dt_raw,

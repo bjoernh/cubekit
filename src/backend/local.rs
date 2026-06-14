@@ -68,7 +68,7 @@ pub struct LocalBackend {
     /// Buffer ids `cubed` has released and are free to reuse.
     free_rx: Receiver<u32>,
     event_rx: Receiver<Event>,
-    input_rx: Receiver<RawEvent>,
+    input_rx: Receiver<(u8, RawEvent)>,
     /// One token per inbound message — lets [`wait_next`](Self::wait_next) park
     /// while paused and wake promptly on any event.
     wake_rx: Receiver<()>,
@@ -101,7 +101,7 @@ impl LocalBackend {
         let (cmd_tx, cmd_rx) = tmpsc::channel::<Cmd>(NUM_BUFFERS as usize + 1);
         let (free_tx, free_rx) = mpsc::channel::<u32>();
         let (event_tx, event_rx) = mpsc::channel::<Event>();
-        let (input_tx, input_rx) = mpsc::channel::<RawEvent>();
+        let (input_tx, input_rx) = mpsc::channel::<(u8, RawEvent)>();
         let (wake_tx, wake_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<anyhow::Result<()>>();
 
@@ -160,7 +160,7 @@ impl super::Backend for LocalBackend {
         self.event_rx.try_iter().collect()
     }
 
-    fn poll_input(&mut self) -> Vec<RawEvent> {
+    fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
         self.input_rx.try_iter().collect()
     }
 
@@ -247,7 +247,7 @@ fn io_main(
     mut cmd_rx: tmpsc::Receiver<Cmd>,
     free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
-    input_tx: &mpsc::Sender<RawEvent>,
+    input_tx: &mpsc::Sender<(u8, RawEvent)>,
     wake_tx: &mpsc::Sender<()>,
     ready_tx: &mpsc::Sender<anyhow::Result<()>>,
 ) {
@@ -386,7 +386,7 @@ async fn run_loop(
     cmd_rx: &mut tmpsc::Receiver<Cmd>,
     free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
-    input_tx: &mpsc::Sender<RawEvent>,
+    input_tx: &mpsc::Sender<(u8, RawEvent)>,
     wake_tx: &mpsc::Sender<()>,
 ) {
     let mut next_id: u64 = 1000;
@@ -450,7 +450,7 @@ fn route_packet(
     bytes: &[u8],
     free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
-    input_tx: &mpsc::Sender<RawEvent>,
+    input_tx: &mpsc::Sender<(u8, RawEvent)>,
     wake_tx: &mpsc::Sender<()>,
 ) {
     // Events carry an `"event"` discriminator; responses carry `"id"`/`"ok"`.
@@ -487,30 +487,39 @@ fn route_packet(
                 Event::FocusLost
             });
         }
-        WireEvent::PowerState { state } => {
+        WireEvent::PowerState { state, .. } => {
             use cube_proto::event::PowerState;
             send_event(match state {
                 PowerState::Active => Event::PowerActive,
                 PowerState::Blanked => Event::PowerBlanked,
             });
         }
-        WireEvent::InputEvent { kind, code, value, .. } => {
+        WireEvent::InputEvent { kind, code, value, player, .. } => {
             for raw in map_input(&kind, &code, value) {
-                let _ = input_tx.send(raw);
+                let _ = input_tx.send((player, raw));
             }
         }
-        WireEvent::InputDeviceState { connected, .. } => {
-            let _ = input_tx.send(RawEvent::Connected(connected));
+        // The per-player connect/disconnect events (cube-gamepad §"Wire-format
+        // changes") are `RawEvent::Connected`'s wire source. `InputDeviceState`
+        // is the pre-multiplayer spelling, kept for back-compat → player 0.
+        WireEvent::InputPlayerConnected { player, .. } => {
+            let _ = input_tx.send((player, RawEvent::Connected(true)));
         }
-        WireEvent::InputSnapshot { keys, abs, .. } => {
+        WireEvent::InputPlayerDisconnected { player } => {
+            let _ = input_tx.send((player, RawEvent::Connected(false)));
+        }
+        WireEvent::InputDeviceState { connected, .. } => {
+            let _ = input_tx.send((0, RawEvent::Connected(connected)));
+        }
+        WireEvent::InputSnapshot { keys, abs, player, .. } => {
             for (code, value) in &keys {
                 for raw in map_input("key", code, *value) {
-                    let _ = input_tx.send(raw);
+                    let _ = input_tx.send((player, raw));
                 }
             }
             for (code, value) in &abs {
                 for raw in map_input("abs", code, *value) {
-                    let _ = input_tx.send(raw);
+                    let _ = input_tx.send((player, raw));
                 }
             }
         }

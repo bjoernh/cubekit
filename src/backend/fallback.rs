@@ -119,8 +119,12 @@ impl super::Backend for FallbackBackend {
         std::mem::take(&mut self.app.events)
     }
 
-    fn poll_input(&mut self) -> Vec<RawEvent> {
+    fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
+        // The keyboard is a single, player-0 source.
         std::mem::take(&mut self.app.input)
+            .into_iter()
+            .map(|raw| (0, raw))
+            .collect()
     }
 
     fn present(&mut self, strip: &Strip) {
