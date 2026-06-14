@@ -12,27 +12,44 @@
 use std::collections::BTreeMap;
 
 /// A named controller button (mapped from `BTN_*`/key codes per backend).
+///
+/// This is cubekit's *canonical superset* of gamepad buttons (cubekit-spec §8.1).
+/// Not every variant has a wire source today — `TriggerLeft`/`TriggerRight`/`Guide`
+/// have no name in core's vocabulary yet (Phase 2 grows it), but they exist so apps
+/// can program against the full set.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub enum Button {
     A,
     B,
     X,
     Y,
-    L,
-    R,
+    ShoulderLeft,
+    ShoulderRight,
+    TriggerLeft,
+    TriggerRight,
+    StickLeft,
+    StickRight,
+    DPadUp,
+    DPadDown,
+    DPadLeft,
+    DPadRight,
     Start,
     Select,
-    Up,
-    Down,
-    Left,
-    Right,
+    Guide,
 }
 
 /// A named analog axis.
+///
+/// The canonical superset of analog axes (cubekit-spec §8.1). `RightX`/`RightY` and
+/// the analog triggers have no wire source until Phase 2, but exist for apps.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub enum Axis {
-    X,
-    Y,
+    LeftX,
+    LeftY,
+    RightX,
+    RightY,
+    TriggerLeftAnalog,
+    TriggerRightAnalog,
 }
 
 /// A cardinal dpad direction (digital buttons + analog folded together).
@@ -159,19 +176,19 @@ impl Joystick {
     /// The folded dpad direction (digital buttons + analog), or `None` if neutral.
     #[must_use]
     pub fn dpad(&self) -> Option<Dir> {
-        let mut x = self.axis(Axis::X);
-        let mut y = self.axis(Axis::Y);
+        let mut x = self.axis(Axis::LeftX);
+        let mut y = self.axis(Axis::LeftY);
 
-        if self.pressed(Button::Right) {
+        if self.pressed(Button::DPadRight) {
             x += 1.0;
         }
-        if self.pressed(Button::Left) {
+        if self.pressed(Button::DPadLeft) {
             x -= 1.0;
         }
-        if self.pressed(Button::Down) {
+        if self.pressed(Button::DPadDown) {
             y += 1.0;
         }
-        if self.pressed(Button::Up) {
+        if self.pressed(Button::DPadUp) {
             y -= 1.0;
         }
 
@@ -216,16 +233,20 @@ pub fn map_wire(kind: &str, code: &str, value: i32) -> Option<RawEvent> {
         "btn_b" => Button::B,
         "btn_x" => Button::X,
         "btn_y" => Button::Y,
-        "btn_tl" => Button::L,
-        "btn_tr" => Button::R,
+        "btn_tl" => Button::ShoulderLeft,
+        "btn_tr" => Button::ShoulderRight,
+        "btn_thumbl" => Button::StickLeft,
+        "btn_thumbr" => Button::StickRight,
         "btn_start" => Button::Start,
         "btn_select" => Button::Select,
-        "up" => Button::Up,
-        "down" => Button::Down,
-        "left" => Button::Left,
-        "right" => Button::Right,
-        // Reserved lifecycle keys (back/home/power) and anything unmapped
-        // never surface to apps.
+        "up" => Button::DPadUp,
+        "down" => Button::DPadDown,
+        "left" => Button::DPadLeft,
+        "right" => Button::DPadRight,
+        // Reserved lifecycle keys (back/home/power) and anything unmapped never
+        // surface to apps. Canonical variants with no wire source yet
+        // (Guide, TriggerLeft/Right, the right stick + analog triggers) stay
+        // unmapped-from-wire until Phase 2 grows core's vocabulary.
         _ => return None,
     };
 
@@ -238,10 +259,10 @@ pub fn map_wire(kind: &str, code: &str, value: i32) -> Option<RawEvent> {
 #[must_use]
 pub fn map_key(key: &str, pressed: bool) -> Option<RawEvent> {
     let button = match key {
-        "up" | "w" => Button::Up,
-        "down" | "s" => Button::Down,
-        "left" | "a" => Button::Left,
-        "right" | "d" => Button::Right,
+        "up" | "w" => Button::DPadUp,
+        "down" | "s" => Button::DPadDown,
+        "left" | "a" => Button::DPadLeft,
+        "right" | "d" => Button::DPadRight,
         "z" => Button::A,
         "x" => Button::B,
         "enter" => Button::Start,
