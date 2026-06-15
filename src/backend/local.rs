@@ -575,10 +575,15 @@ fn button_for(code: &str) -> Option<Button> {
         "btn_start" => Button::Start,
         "btn_select" => Button::Select,
         "btn_mode" => Button::Guide,
-        "btn_dpad_up" => Button::DPadUp,
-        "btn_dpad_down" => Button::DPadDown,
-        "btn_dpad_left" => Button::DPadLeft,
-        "btn_dpad_right" => Button::DPadRight,
+        // cube-input renders the canonical dpad by its bare wire name
+        // (`Button::wire_name`: "up"/"down"/"left"/"right") — including the
+        // axis→dpad fold for stick/0..255 pads (e.g. 8BitDo Zero). Decode those
+        // here, with `btn_dpad_*` kept as aliases for raw hat-button devices.
+        // (libcube's `btnFromWireName` got the same fix in libcube 2.1.1.)
+        "up" | "btn_dpad_up" => Button::DPadUp,
+        "down" | "btn_dpad_down" => Button::DPadDown,
+        "left" | "btn_dpad_left" => Button::DPadLeft,
+        "right" | "btn_dpad_right" => Button::DPadRight,
         _ => return None,
     })
 }
@@ -670,4 +675,42 @@ fn make_sealed_memfd() -> anyhow::Result<OwnedFd> {
     let seals = SealFlag::F_SEAL_SHRINK | SealFlag::F_SEAL_GROW | SealFlag::F_SEAL_SEAL;
     fcntl(fd.as_raw_fd(), FcntlArg::F_ADD_SEALS(seals)).context("F_ADD_SEALS")?;
     Ok(fd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{button_for, map_input};
+    use crate::input::{Button, RawEvent};
+
+    /// Regression (LEDCube/cubekit on-cube dpad decode gap): cube-input forwards
+    /// the canonical dpad — including the axis→dpad fold for stick/0..255 pads
+    /// (8BitDo Zero) — as `kind="btn"` with the *bare* wire name `"up"`/`"down"`/
+    /// `"left"`/`"right"`. The on-cube `button_for` previously knew only the
+    /// `btn_dpad_*` aliases, so every cubekit app dropped the folded dpad (A/B
+    /// worked, dpad was dead). It must decode both spellings.
+    #[test]
+    fn button_for_decodes_bare_canonical_dpad_names() {
+        assert_eq!(button_for("up"), Some(Button::DPadUp));
+        assert_eq!(button_for("down"), Some(Button::DPadDown));
+        assert_eq!(button_for("left"), Some(Button::DPadLeft));
+        assert_eq!(button_for("right"), Some(Button::DPadRight));
+        // The raw-hat aliases still resolve.
+        assert_eq!(button_for("btn_dpad_up"), Some(Button::DPadUp));
+        // A real face button is unaffected.
+        assert_eq!(button_for("btn_a"), Some(Button::A));
+    }
+
+    /// The full on-cube event path: a folded-dpad `btn`/`up` event decodes to a
+    /// `DPadUp` press, exactly as `cubed` sends it for the 8BitDo Zero.
+    #[test]
+    fn map_input_folds_btn_up_to_dpad_up_press() {
+        assert_eq!(
+            map_input("btn", "up", 1),
+            vec![RawEvent::Button(Button::DPadUp, true)]
+        );
+        assert_eq!(
+            map_input("btn", "up", 0),
+            vec![RawEvent::Button(Button::DPadUp, false)]
+        );
+    }
 }
