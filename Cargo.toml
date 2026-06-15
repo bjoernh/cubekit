@@ -41,9 +41,9 @@ workspace = true
 # standalone app repos (cubekit-spec §11.2). Keep `rev` in lockstep with the
 # core pin in the cube-system manifest.toml.
 # Hacking core + cubekit together? Add an uncommitted [patch] — see README.
-cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "fdc9b58da8df7d44661e4d33ad5cc14f703daf50" }
-cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "fdc9b58da8df7d44661e4d33ad5cc14f703daf50" }
-cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "fdc9b58da8df7d44661e4d33ad5cc14f703daf50" }
+cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b" }
+cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b" }
+cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b" }
 cubekit-macros = { path = "cubekit-macros", version = "0.1.0" }
 
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
@@ -89,14 +89,3 @@ local = ["dep:tokio-seqpacket", "dep:nix"]
 remote = ["dep:nix", "dep:base64", "dep:gilrs"]
 fallback = ["dep:winit", "dep:softbuffer", "dep:gilrs"]
 audio = ["dep:cpal", "dep:rustfft"]
-
-# UNCOMMITTED local co-development override (cube-gamepad Phase 5): point the
-# cube-* crates at the working tree of `core` so cubekit can consume the new
-# `input.event.player` field and the `input.player_connected` /
-# `input.player_disconnected` events before the core pin is pushed + bumped.
-# Per README "local co-development against a working tree of core" — do NOT
-# commit this block (the relative path breaks standalone clones).
-[patch."https://git.64b.de/LEDCube/cube"]
-cube-proto   = { path = "../core/crates/cube-proto" }
-cube-config  = { path = "../core/crates/cube-config" }
-cube-presets = { path = "../core/crates/cube-presets" }
