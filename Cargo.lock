@@ -442,6 +442,7 @@ dependencies = [
 [[package]]
 name = "cube-config"
 version = "0.1.0"
+source = "git+https://git.64b.de/LEDCube/cube?rev=6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b#6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b"
 dependencies = [
  "arc-swap",
  "cube-proto",
@@ -456,6 +457,7 @@ dependencies = [
 [[package]]
 name = "cube-presets"
 version = "0.1.0"
+source = "git+https://git.64b.de/LEDCube/cube?rev=6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b#6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b"
 dependencies = [
  "chrono",
  "cube-config",
@@ -470,6 +472,7 @@ dependencies = [
 [[package]]
 name = "cube-proto"
 version = "0.1.0"
+source = "git+https://git.64b.de/LEDCube/cube?rev=6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b#6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b"
 dependencies = [
  "base64",
  "serde",
@@ -479,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "cubekit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arc-swap",
