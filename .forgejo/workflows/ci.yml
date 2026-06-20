@@ -1,0 +1,53 @@
+# cubekit CI — build + test on every PR (and on pushes to main).
+#
+# cubekit is the Rust-native app SDK. It pins its toolchain via
+# rust-toolchain.toml (1.93.1) and pulls cube-config from the private
+# LEDCube/cube repo as a git dependency, so cargo needs to authenticate to
+# git.64b.de. We reuse the same mechanism scripts/build.sh uses in the
+# meta-repo: run the build inside a pinned container with CARGO_NET_GIT_FETCH_
+# WITH_CLI=true and the runner's ~/.netrc bind-mounted for credentials.
+#
+# The git dependency transitively links libudev (via the cube crates), so the
+# container also apt-installs the same -dev packages cube's debian/control
+# lists as Build-Depends.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: agent-docker-runner
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build & test (cargo)
+        run: |
+          netrc=()
+          [ -f "$HOME/.netrc" ] && netrc=(-v "$HOME/.netrc:/root/.netrc:ro")
+          docker run --rm \
+            -e CARGO_HOME=/tmp/cargo \
+            -e CARGO_TARGET_DIR=/tmp/target \
+            -e CARGO_NET_GIT_FETCH_WITH_CLI=true \
+            -e DEBIAN_FRONTEND=noninteractive \
+            "${netrc[@]}" \
+            -v "$PWD:/w:ro" -w /w \
+            rust:1-bookworm \
+            bash -ceu '
+              apt-get update -qq
+              apt-get install -y -qq \
+                pkg-config libudev-dev libevdev-dev libdrm-dev \
+                libasound2-dev libsystemd-dev >/dev/null
+              rustup show
+              cargo build --all-targets --locked
+              cargo test --locked
+            '
