@@ -1,0 +1,77 @@
+# cubekit CI — build + test on every PR (and on manual dispatch).
+#
+# cubekit is the Rust-native app SDK. It pins its toolchain via
+# rust-toolchain.toml (1.93.1) and pulls cube-config from the private
+# LEDCube/cube repo as a git dependency, so cargo needs to authenticate to
+# git.64b.de. We reuse the same mechanism scripts/build.sh uses in the
+# meta-repo: run the build inside a pinned container with CARGO_NET_GIT_FETCH_
+# WITH_CLI=true and the runner's ~/.netrc bind-mounted for credentials.
+#
+# The git dependency transitively links libudev (via the cube crates), so the
+# container also apt-installs the same -dev packages cube's debian/control
+# lists as Build-Depends.
+#
+# CACHING (shared across LEDCube repos): the self-hosted runner persists a
+# cache tree under $HOME/.cache/ledcube-ci, bind-mounted into the build
+# container. CARGO_HOME and RUSTUP_HOME are SHARED across all LEDCube Rust
+# repos, so external crates and the pinned toolchain are downloaded/built once
+# and reused everywhere; the compiled target dir is per-repo so unchanged
+# crates are not rebuilt run-to-run. apt's package archive is cached per base
+# image so the -dev packages are downloaded once.
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: agent-docker-runner
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build & test (cargo)
+        run: |
+          set -eu
+          # Persistent caches on the self-hosted runner. cargo + rustup caches
+          # are shared across all LEDCube Rust repos; target/apt are per-repo.
+          CACHE="$HOME/.cache/ledcube-ci"
+          REPO="$(basename "$GITHUB_REPOSITORY")"
+          mkdir -p "$CACHE/cargo" "$CACHE/rustup" \
+                   "$CACHE/target/$REPO" "$CACHE/apt/bookworm/lists" \
+                   "$CACHE/apt/bookworm/archives/partial"
+          netrc=()
+          [ -f "$HOME/.netrc" ] && netrc=(-v "$HOME/.netrc:/root/.netrc:ro")
+          docker run --rm \
+            -e CARGO_HOME=/cargo \
+            -e RUSTUP_HOME=/rustup \
+            -e CARGO_TARGET_DIR=/target \
+            -e CARGO_NET_GIT_FETCH_WITH_CLI=true \
+            -e DEBIAN_FRONTEND=noninteractive \
+            "${netrc[@]}" \
+            -v "$CACHE/cargo:/cargo" \
+            -v "$CACHE/rustup:/rustup" \
+            -v "$CACHE/target/$REPO:/target" \
+            -v "$CACHE/apt/bookworm/archives:/var/cache/apt/archives" \
+            -v "$CACHE/apt/bookworm/lists:/var/lib/apt/lists" \
+            -v "$PWD:/w:ro" -w /w \
+            rust:1-bookworm \
+            bash -ceu '
+              # keep downloaded .debs so the archive cache survives the install
+              printf "%s\n" "APT::Keep-Downloaded-Packages \"true\";" \
+                > /etc/apt/apt.conf.d/99keep-cache
+              apt-get update -qq
+              apt-get install -y -qq \
+                pkg-config libudev-dev libevdev-dev libdrm-dev \
+                libasound2-dev libsystemd-dev >/dev/null
+              rustup show
+              cargo build --all-targets --locked
+              cargo test --locked
+            '
