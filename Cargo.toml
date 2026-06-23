@@ -25,7 +25,7 @@ needless_pass_by_value = "allow"
 
 [package]
 name = "cubekit"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -41,9 +41,9 @@ workspace = true
 # standalone app repos (cubekit-spec §11.2). Keep `rev` in lockstep with the
 # core pin in the cube-system manifest.toml.
 # Hacking core + cubekit together? Add an uncommitted [patch] — see README.
-cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "fdc9b58da8df7d44661e4d33ad5cc14f703daf50" }
-cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "fdc9b58da8df7d44661e4d33ad5cc14f703daf50" }
-cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "fdc9b58da8df7d44661e4d33ad5cc14f703daf50" }
+cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b" }
+cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b" }
+cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "6edecc0c1ff8e2ced03ed1f9623bae3c9ee8620b" }
 cubekit-macros = { path = "cubekit-macros", version = "0.1.0" }
 
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }

@@ -12,27 +12,44 @@
 use std::collections::BTreeMap;
 
 /// A named controller button (mapped from `BTN_*`/key codes per backend).
+///
+/// This is cubekit's *canonical superset* of gamepad buttons (cubekit-spec §8.1).
+/// Not every variant has a wire source today — `TriggerLeft`/`TriggerRight`/`Guide`
+/// have no name in core's vocabulary yet (Phase 2 grows it), but they exist so apps
+/// can program against the full set.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub enum Button {
     A,
     B,
     X,
     Y,
-    L,
-    R,
+    ShoulderLeft,
+    ShoulderRight,
+    TriggerLeft,
+    TriggerRight,
+    StickLeft,
+    StickRight,
+    DPadUp,
+    DPadDown,
+    DPadLeft,
+    DPadRight,
     Start,
     Select,
-    Up,
-    Down,
-    Left,
-    Right,
+    Guide,
 }
 
 /// A named analog axis.
+///
+/// The canonical superset of analog axes (cubekit-spec §8.1). `RightX`/`RightY` and
+/// the analog triggers have no wire source until Phase 2, but exist for apps.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub enum Axis {
-    X,
-    Y,
+    LeftX,
+    LeftY,
+    RightX,
+    RightY,
+    TriggerLeftAnalog,
+    TriggerRightAnalog,
 }
 
 /// A cardinal dpad direction (digital buttons + analog folded together).
@@ -159,19 +176,19 @@ impl Joystick {
     /// The folded dpad direction (digital buttons + analog), or `None` if neutral.
     #[must_use]
     pub fn dpad(&self) -> Option<Dir> {
-        let mut x = self.axis(Axis::X);
-        let mut y = self.axis(Axis::Y);
+        let mut x = self.axis(Axis::LeftX);
+        let mut y = self.axis(Axis::LeftY);
 
-        if self.pressed(Button::Right) {
+        if self.pressed(Button::DPadRight) {
             x += 1.0;
         }
-        if self.pressed(Button::Left) {
+        if self.pressed(Button::DPadLeft) {
             x -= 1.0;
         }
-        if self.pressed(Button::Down) {
+        if self.pressed(Button::DPadDown) {
             y += 1.0;
         }
-        if self.pressed(Button::Up) {
+        if self.pressed(Button::DPadUp) {
             y -= 1.0;
         }
 
@@ -203,6 +220,59 @@ impl Joystick {
     }
 }
 
+/// The number of player slots the runtime tracks (cube-gamepad spec:
+/// `max_players`, default 8). Sizes the per-player [`Players`] array.
+pub const MAX_PLAYERS: usize = 8;
+
+/// Per-player joystick state, indexed by player slot (cube-gamepad spec
+/// §"Multiplayer", §"SDK changes").
+///
+/// The runtime holds one of these (a fixed array of [`MAX_PLAYERS`]
+/// [`Joystick`]s). The control-plane backend tags each [`RawEvent`] with the
+/// originating `player`, and [`route`](Players::route) folds it into that
+/// player's joystick, so couch co-op pads stay isolated. Apps reach a pad via
+/// [`joystick`](Players::joystick) (default player `0`).
+pub struct Players {
+    players: Vec<Joystick>,
+}
+
+impl Players {
+    /// A fresh set of [`MAX_PLAYERS`] joysticks, each with the given axis
+    /// deadzone.
+    #[must_use]
+    pub fn new(deadzone: f32) -> Self {
+        Self {
+            players: (0..MAX_PLAYERS).map(|_| Joystick::new(deadzone)).collect(),
+        }
+    }
+
+    /// Start a new frame on every player's joystick (snapshot edges, clear the
+    /// per-frame event buffer).
+    pub fn begin_frame(&mut self) {
+        for j in &mut self.players {
+            j.begin_frame();
+        }
+    }
+
+    /// Fold one semantic event into player `player`'s joystick. An out-of-range
+    /// player (≥ [`MAX_PLAYERS`]) is dropped — the daemon never assigns a slot
+    /// the runtime cannot hold.
+    pub fn route(&mut self, player: u8, event: RawEvent) {
+        if let Some(j) = self.players.get_mut(player as usize) {
+            j.handle(event);
+        }
+    }
+
+    /// Player `player`'s joystick. An out-of-range player defaults to player `0`
+    /// (cube-gamepad §"SDK changes": `ctx.joystick(player)`, default `0`).
+    #[must_use]
+    pub fn joystick(&self, player: u8) -> &Joystick {
+        self.players
+            .get(player as usize)
+            .unwrap_or(&self.players[0])
+    }
+}
+
 /// Map a control-plane `input.event` (`kind`, `code`, `value`) to a semantic
 /// event. Returns `None` for reserved keys (Back/Home/Power) and unmapped codes.
 #[must_use]
@@ -216,16 +286,20 @@ pub fn map_wire(kind: &str, code: &str, value: i32) -> Option<RawEvent> {
         "btn_b" => Button::B,
         "btn_x" => Button::X,
         "btn_y" => Button::Y,
-        "btn_tl" => Button::L,
-        "btn_tr" => Button::R,
+        "btn_tl" => Button::ShoulderLeft,
+        "btn_tr" => Button::ShoulderRight,
+        "btn_thumbl" => Button::StickLeft,
+        "btn_thumbr" => Button::StickRight,
         "btn_start" => Button::Start,
         "btn_select" => Button::Select,
-        "up" => Button::Up,
-        "down" => Button::Down,
-        "left" => Button::Left,
-        "right" => Button::Right,
-        // Reserved lifecycle keys (back/home/power) and anything unmapped
-        // never surface to apps.
+        "up" => Button::DPadUp,
+        "down" => Button::DPadDown,
+        "left" => Button::DPadLeft,
+        "right" => Button::DPadRight,
+        // Reserved lifecycle keys (back/home/power) and anything unmapped never
+        // surface to apps. Canonical variants with no wire source yet
+        // (Guide, TriggerLeft/Right, the right stick + analog triggers) stay
+        // unmapped-from-wire until Phase 2 grows core's vocabulary.
         _ => return None,
     };
 
@@ -238,10 +312,10 @@ pub fn map_wire(kind: &str, code: &str, value: i32) -> Option<RawEvent> {
 #[must_use]
 pub fn map_key(key: &str, pressed: bool) -> Option<RawEvent> {
     let button = match key {
-        "up" | "w" => Button::Up,
-        "down" | "s" => Button::Down,
-        "left" | "a" => Button::Left,
-        "right" | "d" => Button::Right,
+        "up" | "w" => Button::DPadUp,
+        "down" | "s" => Button::DPadDown,
+        "left" | "a" => Button::DPadLeft,
+        "right" | "d" => Button::DPadRight,
         "z" => Button::A,
         "x" => Button::B,
         "enter" => Button::Start,

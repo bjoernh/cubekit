@@ -201,7 +201,7 @@ impl super::Backend for RemoteBackend {
         self.event_rx.try_iter().collect()
     }
 
-    fn poll_input(&mut self) -> Vec<RawEvent> {
+    fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
         // Drain the local pad (priority source) for this iteration.
         let mut pad_events = Vec::new();
         let mut pad_connected = false;
@@ -216,8 +216,14 @@ impl super::Backend for RemoteBackend {
             pad_connected = gilrs.gamepads().next().is_some();
         }
         let control_events: Vec<RawEvent> = self.input_rx.try_iter().collect();
+        // The remote dev backend is a single-source priority merger (local pad
+        // XOR control plane) — couch-co-op multiplayer runs on the on-cube local
+        // backend — so its merged stream is reported as player 0.
         self.input_router
             .route(pad_connected, &pad_events, &control_events)
+            .into_iter()
+            .map(|raw| (0, raw))
+            .collect()
     }
 
     fn present(&mut self, strip: &Strip) {
@@ -606,7 +612,7 @@ fn handle_admin_line(line: &str, last_send: &Instant, chans: &IoChannels) {
                 Event::FocusLost
             });
         }
-        WireEvent::PowerState { state } => {
+        WireEvent::PowerState { state, .. } => {
             use cube_proto::event::PowerState;
             send_event(match state {
                 PowerState::Active => Event::PowerActive,
@@ -617,6 +623,15 @@ fn handle_admin_line(line: &str, last_send: &Instant, chans: &IoChannels) {
             for raw in map_input(&kind, &code, value) {
                 let _ = chans.input_tx.send(raw);
             }
+        }
+        // Per-player connect/disconnect (cube-gamepad §"Wire-format changes")
+        // and the legacy `InputDeviceState` all feed the remote merger's
+        // control-plane `Connected` edge (player tag dropped — see `poll_input`).
+        WireEvent::InputPlayerConnected { .. } => {
+            let _ = chans.input_tx.send(RawEvent::Connected(true));
+        }
+        WireEvent::InputPlayerDisconnected { .. } => {
+            let _ = chans.input_tx.send(RawEvent::Connected(false));
         }
         WireEvent::InputDeviceState { connected, .. } => {
             let _ = chans.input_tx.send(RawEvent::Connected(connected));
@@ -747,15 +762,15 @@ fn map_input(kind: &str, code: &str, value: i32) -> Vec<RawEvent> {
         }
         "abs" => match code {
             "abs_hat0x" => vec![
-                RawEvent::Button(Button::Left, value < 0),
-                RawEvent::Button(Button::Right, value > 0),
+                RawEvent::Button(Button::DPadLeft, value < 0),
+                RawEvent::Button(Button::DPadRight, value > 0),
             ],
             "abs_hat0y" => vec![
-                RawEvent::Button(Button::Up, value < 0),
-                RawEvent::Button(Button::Down, value > 0),
+                RawEvent::Button(Button::DPadUp, value < 0),
+                RawEvent::Button(Button::DPadDown, value > 0),
             ],
-            "abs_x" => vec![RawEvent::Axis(Axis::X, normalize_axis(value))],
-            "abs_y" => vec![RawEvent::Axis(Axis::Y, normalize_axis(value))],
+            "abs_x" => vec![RawEvent::Axis(Axis::LeftX, normalize_axis(value))],
+            "abs_y" => vec![RawEvent::Axis(Axis::LeftY, normalize_axis(value))],
             _ => Vec::new(),
         },
         _ => Vec::new(),
@@ -768,14 +783,14 @@ fn button_for(code: &str) -> Option<Button> {
         "btn_b" | "btn_east" => Button::B,
         "btn_x" | "btn_west" => Button::X,
         "btn_y" | "btn_north" => Button::Y,
-        "btn_tl" => Button::L,
-        "btn_tr" => Button::R,
+        "btn_tl" => Button::ShoulderLeft,
+        "btn_tr" => Button::ShoulderRight,
         "btn_start" => Button::Start,
         "btn_select" | "btn_mode" => Button::Select,
-        "btn_dpad_up" => Button::Up,
-        "btn_dpad_down" => Button::Down,
-        "btn_dpad_left" => Button::Left,
-        "btn_dpad_right" => Button::Right,
+        "btn_dpad_up" => Button::DPadUp,
+        "btn_dpad_down" => Button::DPadDown,
+        "btn_dpad_left" => Button::DPadLeft,
+        "btn_dpad_right" => Button::DPadRight,
         _ => return None,
     })
 }
@@ -808,14 +823,19 @@ fn gilrs_button(button: gilrs::Button) -> Option<Button> {
         G::East => Button::B,
         G::West => Button::X,
         G::North => Button::Y,
-        G::LeftTrigger => Button::L,
-        G::RightTrigger => Button::R,
+        G::LeftTrigger => Button::ShoulderLeft,
+        G::RightTrigger => Button::ShoulderRight,
+        G::LeftTrigger2 => Button::TriggerLeft,
+        G::RightTrigger2 => Button::TriggerRight,
+        G::LeftThumb => Button::StickLeft,
+        G::RightThumb => Button::StickRight,
         G::Start => Button::Start,
-        G::Select | G::Mode => Button::Select,
-        G::DPadUp => Button::Up,
-        G::DPadDown => Button::Down,
-        G::DPadLeft => Button::Left,
-        G::DPadRight => Button::Right,
+        G::Select => Button::Select,
+        G::Mode => Button::Guide,
+        G::DPadUp => Button::DPadUp,
+        G::DPadDown => Button::DPadDown,
+        G::DPadLeft => Button::DPadLeft,
+        G::DPadRight => Button::DPadRight,
         _ => return None,
     })
 }
@@ -823,8 +843,12 @@ fn gilrs_button(button: gilrs::Button) -> Option<Button> {
 fn gilrs_axis(axis: gilrs::Axis) -> Option<Axis> {
     use gilrs::Axis as G;
     match axis {
-        G::LeftStickX => Some(Axis::X),
-        G::LeftStickY => Some(Axis::Y),
+        G::LeftStickX => Some(Axis::LeftX),
+        G::LeftStickY => Some(Axis::LeftY),
+        G::RightStickX => Some(Axis::RightX),
+        G::RightStickY => Some(Axis::RightY),
+        G::LeftZ => Some(Axis::TriggerLeftAnalog),
+        G::RightZ => Some(Axis::TriggerRightAnalog),
         _ => None,
     }
 }

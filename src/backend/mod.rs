@@ -98,8 +98,11 @@ pub trait Backend {
     /// Drain any pending lifecycle events (focus / power / stop / present-acks).
     fn poll_events(&mut self) -> Vec<crate::run::Event>;
 
-    /// Drain any pending semantic input events for this iteration.
-    fn poll_input(&mut self) -> Vec<crate::input::RawEvent>;
+    /// Drain any pending semantic input events for this iteration, each tagged
+    /// with the originating `player` slot (cube-gamepad spec §"Wire-format
+    /// changes"). The control-plane backend reads `player` off `input.event`;
+    /// single-source backends (keyboard / local pad) report player `0`.
+    fn poll_input(&mut self) -> Vec<(u8, crate::input::RawEvent)>;
 
     /// Present a rendered strip (SEQPACKET present / UDP sendto / window blit).
     fn present(&mut self, strip: &crate::render::Strip);

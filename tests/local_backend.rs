@@ -370,10 +370,10 @@ fn lifecycle_events_map() {
     mock.emit(WireEvent::FocusGained);
     assert!(wait_for_event(&mut backend, |e| e == cubekit::run::Event::FocusGained, Duration::from_secs(2)));
 
-    mock.emit(WireEvent::PowerState { state: PowerState::Blanked });
+    mock.emit(WireEvent::PowerState { state: PowerState::Blanked, event_seq: None });
     assert!(wait_for_event(&mut backend, |e| e == cubekit::run::Event::PowerBlanked, Duration::from_secs(2)));
 
-    mock.emit(WireEvent::PowerState { state: PowerState::Active });
+    mock.emit(WireEvent::PowerState { state: PowerState::Active, event_seq: None });
     assert!(wait_for_event(&mut backend, |e| e == cubekit::run::Event::PowerActive, Duration::from_secs(2)));
 
     mock.emit(WireEvent::FocusLost { reason: FocusLostReason::Stopping });
@@ -391,13 +391,14 @@ fn input_events_map() {
         kind: "key".to_owned(),
         code: "btn_a".to_owned(),
         value: 1,
+        player: 0,
     });
     assert!(
         wait_until(
-            || backend.poll_input().contains(&RawEvent::Button(Button::A, true)),
+            || backend.poll_input().contains(&(0, RawEvent::Button(Button::A, true))),
             Duration::from_secs(2)
         ),
-        "btn_a press should map to Button(A, true)"
+        "btn_a press should map to player-0 Button(A, true)"
     );
 
     // The real daemon renders gamepad buttons (evdev BTN_* range) with kind
@@ -409,25 +410,57 @@ fn input_events_map() {
         kind: "btn".to_owned(),
         code: "btn_start".to_owned(),
         value: 1,
+        player: 0,
     });
     assert!(
         wait_until(
-            || backend.poll_input().contains(&RawEvent::Button(Button::Start, true)),
+            || backend.poll_input().contains(&(0, RawEvent::Button(Button::Start, true))),
             Duration::from_secs(2)
         ),
-        "kind=btn btn_start press should map to Button(Start, true)"
+        "kind=btn btn_start press should map to player-0 Button(Start, true)"
     );
 
-    mock.emit(WireEvent::InputDeviceState {
-        device: "pad".to_owned(),
-        connected: true,
+    // cube-gamepad §"Wire-format changes": the backend reads `player` off
+    // `input.event` and routes to that player — a player-1 button must surface
+    // tagged for player 1, never player 0.
+    mock.emit(WireEvent::InputEvent {
+        input_seq: 3,
+        t_us: 0,
+        kind: "btn".to_owned(),
+        code: "btn_b".to_owned(),
+        value: 1,
+        player: 1,
     });
     assert!(
         wait_until(
-            || backend.poll_input().contains(&RawEvent::Connected(true)),
+            || backend.poll_input().contains(&(1, RawEvent::Button(Button::B, true))),
             Duration::from_secs(2)
         ),
-        "device_state connected should map to Connected(true)"
+        "player-1 input.event should map to (1, Button(B, true))"
+    );
+
+    // The new per-player connect/disconnect events are RawEvent::Connected's
+    // wire source (cube-gamepad §"Wire-format changes").
+    mock.emit(WireEvent::InputPlayerConnected {
+        player: 2,
+        name: "pad".to_owned(),
+        vid_pid: Some("2dc8:9018".to_owned()),
+    });
+    assert!(
+        wait_until(
+            || backend.poll_input().contains(&(2, RawEvent::Connected(true))),
+            Duration::from_secs(2)
+        ),
+        "input.player_connected should map to (player, Connected(true))"
+    );
+
+    mock.emit(WireEvent::InputPlayerDisconnected { player: 2 });
+    assert!(
+        wait_until(
+            || backend.poll_input().contains(&(2, RawEvent::Connected(false))),
+            Duration::from_secs(2)
+        ),
+        "input.player_disconnected should map to (player, Connected(false))"
     );
 }
 

@@ -147,7 +147,22 @@ fn subscribe_delivers_param_changed() {
     let sub = connect(&h.path);
     let mut sub_w = sub.try_clone().unwrap();
     let mut sub_r = BufReader::new(sub);
-    assert!(rpc(&mut sub_r, &mut sub_w, &Request::Subscribe { id: 1, app: APP.into() }).ok);
+    assert!(
+        rpc(
+            &mut sub_r,
+            &mut sub_w,
+            &Request::Subscribe {
+                id: 1,
+                app: APP.into(),
+                events: None,
+                interval_ms: None,
+                snapshot: None,
+                max_events: None,
+                timeout_ms: None,
+            }
+        )
+        .ok
+    );
 
     // A second connection makes a change.
     let setter = connect(&h.path);
