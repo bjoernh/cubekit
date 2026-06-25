@@ -592,6 +592,7 @@ fn gen_params(name: &Ident, schema_version: u32, fields: &[FieldInfo]) -> TokenS
                     app: app.to_string(),
                     schema_version: #schema_version,
                     params,
+                    gamepad: ::core::default::Default::default(),
                 }
             }
 

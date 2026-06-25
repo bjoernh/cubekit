@@ -35,6 +35,16 @@ pub enum Event {
     Sigterm,
     /// `focus.lost {reason: "stopping"}` — `cubed`'s cooperative pre-stop.
     Stopping,
+    /// `overlay.dismissed {layer, reason}` (SDS v7 §5.13, §6.1): a client overlay
+    /// this app acquired is no longer composed — the owner MUST stop presenting
+    /// into `layer`. Purely informational to the run-state machine (it does not
+    /// change focus/power); the app reacts via [`crate::backend::Backend::poll_events`].
+    OverlayDismissed {
+        /// The overlay layer id (as returned by `acquire_overlay`).
+        layer: u32,
+        /// Why the overlay was dismissed.
+        reason: cube_proto::event::OverlayDismissReason,
+    },
 }
 
 /// A lifecycle hook the loop must fire, emitted by [`RunState::apply`].
@@ -166,6 +176,9 @@ impl RunState {
                 self.stopping = true;
                 self.focused = false;
             }
+            // An overlay dismissal carries no run-state transition: it tells the
+            // app to stop drawing into that layer, nothing more (SDS v7 §5.13).
+            Event::OverlayDismissed { .. } => {}
         }
 
         // Stop handling: pause-before-stop, then stop, terminal.

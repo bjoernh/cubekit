@@ -15,7 +15,7 @@
 //! in flight — **blocks on `buffer.release`**. The ring never grows to a fourth
 //! buffer (cubekit-spec §4.1, the K2 back-pressure criterion).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::IoSlice;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::path::PathBuf;
@@ -25,7 +25,8 @@ use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
 use cube_proto::{
-    CubeErrno, Event as WireEvent, Format, HelloResult, Request, Response, ResponseBody,
+    CubeErrno, Event as WireEvent, Format, HelloResult, OverlayInputMode, Request, Response,
+    ResponseBody, TransitionSpec,
 };
 use embedded_graphics::pixelcolor::IntoStorage;
 use nix::fcntl::{FcntlArg, SealFlag, fcntl};
@@ -49,6 +50,13 @@ const REGISTER_RETRY_DELAY: Duration = Duration::from_millis(50);
 const STRIDE: u32 = STRIP_WIDTH * 2; // RGB565 = 2 bytes/px
 /// Bytes in one frame buffer (RGB565, 384×64).
 const BUFFER_SIZE: u32 = STRIDE * STRIP_HEIGHT;
+/// Overlay layers are ARGB8888 (real alpha for `over` compositing — SDS v7
+/// §5.13). 4 bytes/px.
+const OVERLAY_STRIDE: u32 = STRIP_WIDTH * 4;
+const OVERLAY_BUFFER_SIZE: u32 = OVERLAY_STRIDE * STRIP_HEIGHT;
+/// First buffer id handed to overlay layers — past the three base ring ids so
+/// overlay buffers never collide with the base triple-buffer.
+const FIRST_OVERLAY_BUFFER_ID: u32 = NUM_BUFFERS;
 
 /// A command from the loop thread to the I/O thread.
 enum Cmd {
@@ -58,8 +66,68 @@ enum Cmd {
         seq: u64,
         pixels: Box<[u8]>,
     },
+    /// Present an ARGB8888 frame into the overlay `layer` returned by
+    /// `overlay.acquire` (SDS v7 §5.13). The I/O thread owns the overlay's
+    /// `memfd` (registering it lazily on first present), writes the pixels, and
+    /// sends `present { layer }`.
+    PresentOverlay {
+        layer: u32,
+        seq: u64,
+        pixels: Box<[u8]>,
+    },
+    /// A request that expects a single correlated OK/Err response
+    /// (`overlay.acquire` / `overlay.release` / `launch` / `focus`). The I/O
+    /// thread assigns the request id, awaits the matching response, and replies.
+    Request {
+        kind: ReqKind,
+        reply: mpsc::Sender<anyhow::Result<Response>>,
+    },
     /// Tear down: stop the loop and close the connection.
     Shutdown,
+}
+
+/// The id-less payload of a [`Cmd::Request`]; the I/O thread stamps the request
+/// id when it serializes it (keeping id allocation in one place).
+enum ReqKind {
+    OverlayAcquire {
+        z: Option<i32>,
+        input: OverlayInputMode,
+    },
+    OverlayRelease {
+        layer: u32,
+    },
+    Launch {
+        app: String,
+        transition: Option<TransitionSpec>,
+    },
+    Focus {
+        app: String,
+        transition: Option<TransitionSpec>,
+    },
+}
+
+impl ReqKind {
+    /// Build the wire [`Request`] for this payload with the I/O thread's id.
+    fn into_request(self, id: u64) -> Request {
+        match self {
+            ReqKind::OverlayAcquire { z, input } => Request::OverlayAcquire {
+                id,
+                z,
+                input: Some(input),
+            },
+            ReqKind::OverlayRelease { layer } => Request::OverlayRelease { id, layer },
+            ReqKind::Launch { app, transition } => Request::Launch {
+                id,
+                app,
+                transition,
+            },
+            ReqKind::Focus { app, transition } => Request::Focus {
+                id,
+                app,
+                transition,
+            },
+        }
+    }
 }
 
 /// The production SEQPACKET backend (cubekit-spec §4.1).
@@ -143,6 +211,154 @@ impl LocalBackend {
                 bail!("local backend I/O thread exited before signalling readiness")
             }
         }
+    }
+}
+
+/// The compositor overlay + transition API (SDS v7 §5.13, §5.7.1, §6.1).
+///
+/// Feature-symmetric with libcube's `ControlPlaneClient::{acquireOverlay,
+/// releaseOverlay, sendPresent(layer), launchApp, focusApp}` (`cube/Overlay.h`):
+/// a cubekit app over the local control plane can acquire an overlay layer over
+/// its own base, present an ARGB8888 buffer into it, release it, observe its
+/// dismissal (via [`Backend::poll_events`](super::Backend::poll_events) →
+/// [`Event::OverlayDismissed`]), and read controller input while a `modal`
+/// overlay is shown (the ordinary [`Backend::poll_input`](super::Backend::poll_input)
+/// path — overlays don't change it).
+impl LocalBackend {
+    /// Acquire a client overlay layer over this connection's own base
+    /// (`overlay.acquire`, SDS v7 §5.13/§6.1). `input` is the input mode —
+    /// [`OverlayInputMode::Modal`] grabs non-reserved controller input to the
+    /// overlay owner while it is shown (§5.7.1); [`OverlayInputMode::None`] is
+    /// purely visual. `z` is the optional stacking order (daemon default when
+    /// `None`). Returns the daemon-assigned `layer` id, used on
+    /// [`present_overlay`](Self::present_overlay) and
+    /// [`release_overlay`](Self::release_overlay).
+    ///
+    /// # Errors
+    /// A client without overlay capability is rejected with `EPERM` (surfaced as
+    /// an error naming the overlay-permission denial — feature-symmetric with
+    /// libcube's `OverlayNotPermittedError`). Also errors on any other daemon
+    /// error or if the I/O thread is gone.
+    pub fn acquire_overlay(
+        &mut self,
+        input: OverlayInputMode,
+        z: Option<i32>,
+    ) -> anyhow::Result<u32> {
+        let resp = self.request(ReqKind::OverlayAcquire { z, input })?;
+        match resp.body {
+            ResponseBody::Result { result } if resp.ok => {
+                let result = result
+                    .ok_or_else(|| anyhow!("overlay.acquire returned OK without a result body"))?;
+                let layer = result
+                    .get("layer")
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or_else(|| anyhow!("overlay.acquire result is missing a `layer` id"))?;
+                Ok(u32::try_from(layer).context("overlay.acquire layer id out of range")?)
+            }
+            ResponseBody::Result { .. } => bail!("overlay.acquire: server replied not-ok"),
+            ResponseBody::Error { error } if error.code == CubeErrno::EPERM => bail!(
+                "overlay.acquire denied: this app lacks overlay capability \
+                 (EPERM): {}",
+                error.message
+            ),
+            ResponseBody::Error { error } => {
+                bail!("overlay.acquire failed: {:?}: {}", error.code, error.message)
+            }
+        }
+    }
+
+    /// Present an `ARGB8888` frame into an overlay `layer` (the id returned by
+    /// [`acquire_overlay`](Self::acquire_overlay)). `pixels` is one
+    /// `STRIP_WIDTH × STRIP_HEIGHT` strip in `0xAARRGGBB` order (stored
+    /// little-endian — the DRM `ARGB8888` byte layout). Fire-and-forget, like
+    /// [`present`](super::Backend::present): the I/O thread owns the overlay
+    /// buffer and registers it lazily on first use.
+    ///
+    /// Frames whose length is not exactly `STRIP_WIDTH × STRIP_HEIGHT` are
+    /// dropped (the daemon validates buffer geometry at register time).
+    pub fn present_overlay(&mut self, layer: u32, pixels: &[u32]) {
+        let expected = (STRIP_WIDTH * STRIP_HEIGHT) as usize;
+        if pixels.len() != expected {
+            tracing::warn!(
+                got = pixels.len(),
+                expected,
+                "present_overlay: wrong frame length, dropping"
+            );
+            return;
+        }
+        self.seq += 1;
+        let bytes = argb_to_bytes(pixels);
+        let _ = self.cmd_tx.blocking_send(Cmd::PresentOverlay {
+            layer,
+            seq: self.seq,
+            pixels: bytes,
+        });
+    }
+
+    /// Release an overlay layer acquired with
+    /// [`acquire_overlay`](Self::acquire_overlay) (`overlay.release`, SDS v7
+    /// §5.13). The owner also receives an `overlay.dismissed {reason:"released"}`
+    /// event ([`Event::OverlayDismissed`]).
+    ///
+    /// # Errors
+    /// Errors on a not-ok / error response or if the I/O thread is gone.
+    pub fn release_overlay(&mut self, layer: u32) -> anyhow::Result<()> {
+        let resp = self.request(ReqKind::OverlayRelease { layer })?;
+        expect_ok(resp, "overlay.release")?;
+        Ok(())
+    }
+
+    /// Request a focus change to `app`, optionally carrying a transition hint
+    /// (`launch`, SDS v7 §5.13/§6.1). `None` ⇒ the daemon's configured default
+    /// (a [`TransitionSpec`] with [`cube_proto::TransitionKind::Cut`] or
+    /// `duration_ms = 0` reproduces v6's hard cut). For launcher-style apps.
+    ///
+    /// # Errors
+    /// Errors on a not-ok / error response or if the I/O thread is gone.
+    pub fn launch_app(
+        &mut self,
+        app: &str,
+        transition: Option<TransitionSpec>,
+    ) -> anyhow::Result<()> {
+        let resp = self.request(ReqKind::Launch {
+            app: app.to_owned(),
+            transition,
+        })?;
+        expect_ok(resp, "launch")?;
+        Ok(())
+    }
+
+    /// Request a focus change to an already-running `app`, optionally carrying a
+    /// transition hint (`focus`, SDS v7 §5.13/§6.1). See
+    /// [`launch_app`](Self::launch_app).
+    ///
+    /// # Errors
+    /// Errors on a not-ok / error response or if the I/O thread is gone.
+    pub fn focus_app(
+        &mut self,
+        app: &str,
+        transition: Option<TransitionSpec>,
+    ) -> anyhow::Result<()> {
+        let resp = self.request(ReqKind::Focus {
+            app: app.to_owned(),
+            transition,
+        })?;
+        expect_ok(resp, "focus")?;
+        Ok(())
+    }
+
+    /// Send a correlated request to the I/O thread and block for its response.
+    fn request(&mut self, kind: ReqKind) -> anyhow::Result<Response> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.cmd_tx
+            .blocking_send(Cmd::Request {
+                kind,
+                reply: reply_tx,
+            })
+            .map_err(|_| anyhow!("local backend I/O thread is gone"))?;
+        reply_rx
+            .recv()
+            .map_err(|_| anyhow!("local backend I/O thread dropped the reply"))?
     }
 }
 
@@ -353,7 +569,8 @@ async fn setup(
     // Register the three sealed memfd buffers via SCM_RIGHTS.
     let mut memfds = Vec::with_capacity(NUM_BUFFERS as usize);
     for buffer_id in 0..NUM_BUFFERS {
-        let fd = make_sealed_memfd().with_context(|| format!("creating buffer {buffer_id}"))?;
+        let fd =
+            make_sealed_memfd(BUFFER_SIZE).with_context(|| format!("creating buffer {buffer_id}"))?;
         send_json_with_fd(
             &conn,
             &Request::BufferRegister {
@@ -390,6 +607,10 @@ async fn run_loop(
     wake_tx: &mpsc::Sender<()>,
 ) {
     let mut next_id: u64 = 1000;
+    // Overlay layers each own one lazily-registered ARGB8888 `memfd`, keyed by
+    // the daemon-assigned layer id (SDS v7 §5.13). Distinct from the base ring.
+    let mut overlay_buffers: HashMap<u32, (u32, OwnedFd)> = HashMap::new();
+    let mut next_overlay_buffer_id = FIRST_OVERLAY_BUFFER_ID;
     // Supervised stop reaches the app as a bare `SIGTERM` from systemd
     // (`cube-app@.service` sets `KillSignal=SIGTERM`, SDS §5.2). Catch it so the
     // run loop can fire `on_stop` within the stop budget; without a handler the
@@ -425,9 +646,39 @@ async fn run_loop(
                         seq,
                         buffer_id,
                         damage: None, // TODO(damage): Strip does not track damage yet.
+                        layer: None,  // base layer (v6 behaviour); overlays land in the backend API.
                     }).await {
                         tracing::warn!(error = %e, "sending present failed");
                     }
+                }
+                Some(Cmd::PresentOverlay { layer, seq, pixels }) => {
+                    if let Err(e) = present_overlay_io(
+                        conn,
+                        &mut overlay_buffers,
+                        &mut next_id,
+                        &mut next_overlay_buffer_id,
+                        layer,
+                        seq,
+                        &pixels,
+                        free_tx,
+                        event_tx,
+                        input_tx,
+                        wake_tx,
+                    )
+                    .await
+                    {
+                        tracing::warn!(error = %e, layer, "overlay present failed");
+                    }
+                }
+                Some(Cmd::Request { kind, reply }) => {
+                    next_id += 1;
+                    let req = kind.into_request(next_id);
+                    let result =
+                        send_request(conn, next_id, &req, free_tx, event_tx, input_tx, wake_tx)
+                            .await;
+                    // If the request hit the wire but the connection then died,
+                    // surface that to the waiting caller instead of hanging.
+                    let _ = reply.send(result);
                 }
                 Some(Cmd::Shutdown) | None => break,
             },
@@ -510,6 +761,11 @@ fn route_packet(
         }
         WireEvent::InputDeviceState { connected, .. } => {
             let _ = input_tx.send((0, RawEvent::Connected(connected)));
+        }
+        // A client overlay this app acquired is no longer composed; surface it so
+        // the app stops presenting into that layer (SDS v7 §5.13, §6.1).
+        WireEvent::OverlayDismissed { layer, reason } => {
+            send_event(Event::OverlayDismissed { layer, reason });
         }
         WireEvent::InputSnapshot { keys, abs, player, .. } => {
             for (code, value) in &keys {
@@ -665,16 +921,142 @@ fn expect_ok(resp: Response, label: &str) -> anyhow::Result<Option<serde_json::V
     }
 }
 
+/// Read inbound packets until the response with matching `id` arrives, routing
+/// any events / `buffer.release`s seen in the meantime so input and back-pressure
+/// keep flowing during a synchronous round-trip. Stray responses for other ids
+/// are skipped.
+#[allow(clippy::too_many_arguments, reason = "internal correlated-request helper")]
+async fn recv_correlated_response(
+    conn: &UnixSeqpacket,
+    id: u64,
+    free_tx: &mpsc::Sender<u32>,
+    event_tx: &mpsc::Sender<Event>,
+    input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    wake_tx: &mpsc::Sender<()>,
+) -> anyhow::Result<Response> {
+    loop {
+        let bytes = recv_packet(conn).await?;
+        if serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .is_some_and(|v| v.get("event").is_some())
+        {
+            route_packet(&bytes, free_tx, event_tx, input_tx, wake_tx);
+            continue;
+        }
+        let resp: Response = serde_json::from_slice(&bytes).with_context(|| {
+            format!("decoding response: {:?}", String::from_utf8_lossy(&bytes))
+        })?;
+        if resp.id == id {
+            return Ok(resp);
+        }
+    }
+}
+
+/// Send a correlated request (no fd) and await its response, routing interleaved
+/// events (`overlay.acquire` / `overlay.release` / `launch` / `focus`).
+#[allow(clippy::too_many_arguments, reason = "internal correlated-request helper")]
+async fn send_request(
+    conn: &UnixSeqpacket,
+    id: u64,
+    req: &Request,
+    free_tx: &mpsc::Sender<u32>,
+    event_tx: &mpsc::Sender<Event>,
+    input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    wake_tx: &mpsc::Sender<()>,
+) -> anyhow::Result<Response> {
+    send_json(conn, req).await?;
+    recv_correlated_response(conn, id, free_tx, event_tx, input_tx, wake_tx).await
+}
+
+/// Register the overlay layer's `ARGB8888` buffer on first use, write the
+/// pixels, and send `present { layer }` (SDS v7 §5.13). The overlay buffer is
+/// owned by the I/O thread for the life of the connection.
+#[allow(clippy::too_many_arguments, reason = "internal overlay-present helper")]
+#[allow(
+    clippy::map_entry,
+    reason = "the entry's value is built by an async buffer.register round-trip \
+              that cannot hold the map's borrow across the .await"
+)]
+async fn present_overlay_io(
+    conn: &UnixSeqpacket,
+    overlay_buffers: &mut HashMap<u32, (u32, OwnedFd)>,
+    next_id: &mut u64,
+    next_overlay_buffer_id: &mut u32,
+    layer: u32,
+    seq: u64,
+    pixels: &[u8],
+    free_tx: &mpsc::Sender<u32>,
+    event_tx: &mpsc::Sender<Event>,
+    input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    wake_tx: &mpsc::Sender<()>,
+) -> anyhow::Result<()> {
+    if !overlay_buffers.contains_key(&layer) {
+        let buffer_id = *next_overlay_buffer_id;
+        *next_overlay_buffer_id += 1;
+        let fd = make_sealed_memfd(OVERLAY_BUFFER_SIZE)
+            .with_context(|| format!("creating overlay buffer for layer {layer}"))?;
+        *next_id += 1;
+        let reg_id = *next_id;
+        send_json_with_fd(
+            conn,
+            &Request::BufferRegister {
+                id: reg_id,
+                buffer_id,
+                format: Format::Argb8888,
+                width: STRIP_WIDTH,
+                height: STRIP_HEIGHT,
+                stride: OVERLAY_STRIDE,
+                size: OVERLAY_BUFFER_SIZE,
+            },
+            &fd,
+        )
+        .await?;
+        expect_ok(
+            recv_correlated_response(conn, reg_id, free_tx, event_tx, input_tx, wake_tx).await?,
+            "overlay buffer.register",
+        )?;
+        overlay_buffers.insert(layer, (buffer_id, fd));
+    }
+    let (buffer_id, fd) = {
+        let entry = overlay_buffers.get(&layer).expect("overlay buffer just inserted");
+        (entry.0, &entry.1)
+    };
+    nix::sys::uio::pwrite(fd, pixels, 0).context("pwrite into overlay memfd")?;
+    *next_id += 1;
+    send_json(
+        conn,
+        &Request::Present {
+            id: *next_id,
+            seq,
+            buffer_id,
+            damage: None,
+            layer: Some(layer),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 /// Create a `memfd`, size it, fill it with zeros, and seal it
 /// `SHRINK|GROW|SEAL` (no `F_SEAL_WRITE` — cubed needs to map it; the app keeps
 /// writing pixels, SDS §5.1).
-fn make_sealed_memfd() -> anyhow::Result<OwnedFd> {
+fn make_sealed_memfd(size: u32) -> anyhow::Result<OwnedFd> {
     let fd = memfd_create(c"cubekit-frame", MemFdCreateFlag::MFD_ALLOW_SEALING)
         .context("memfd_create")?;
-    ftruncate(&fd, i64::from(BUFFER_SIZE)).context("ftruncate")?;
+    ftruncate(&fd, i64::from(size)).context("ftruncate")?;
     let seals = SealFlag::F_SEAL_SHRINK | SealFlag::F_SEAL_GROW | SealFlag::F_SEAL_SEAL;
     fcntl(fd.as_raw_fd(), FcntlArg::F_ADD_SEALS(seals)).context("F_ADD_SEALS")?;
     Ok(fd)
+}
+
+/// Pack an `ARGB8888` overlay frame (`0xAARRGGBB` per pixel) into a
+/// little-endian byte buffer — the DRM `ARGB8888` memory layout (`B,G,R,A`).
+fn argb_to_bytes(pixels: &[u32]) -> Box<[u8]> {
+    let mut bytes = Vec::with_capacity(OVERLAY_BUFFER_SIZE as usize);
+    for px in pixels {
+        bytes.extend_from_slice(&px.to_le_bytes());
+    }
+    bytes.into_boxed_slice()
 }
 
 #[cfg(test)]
