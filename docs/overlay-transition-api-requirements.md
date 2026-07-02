@@ -1,9 +1,15 @@
 # cubekit overlay + transition backend API — normative client contract (W3)
 
-Status: NORMATIVE. Transcribed from `cube-proto` at core rev
-`b2d9dc470c064ee8a6437130ab750fbcd67033a7` (the revision cubekit's `Cargo.toml`
-git pin already points at). References: SDS v7 §5.13 (compositor / layers),
-§5.7.1 (input targeting / modal grab), §6.1 (wire verbs & events).
+Status: NORMATIVE. Originally transcribed from `cube-proto` at core rev
+`b2d9dc470c064ee8a6437130ab750fbcd67033a7`; **reconciled in remediation wave R5**
+against core HEAD `78822f0` (the R4 proto additions) and the shipped
+implementation. Changes folded in below (see the `R5` markers): the transition
+vocabulary is now **six kinds** (not the two-kind draft), the backend errors are
+a typed `OverlayError` taxonomy, the overlay/transition verbs live on the
+`Backend` trait (and are surfaced to apps through `Frame`), dismissal is
+delivered via `App::on_overlay_dismissed`, and the acquire argument order is
+`(input, z)`. References: SDS v7 §5.13 (compositor / layers), §5.7.1 (input
+targeting / modal grab), §6.1 (wire verbs & events).
 
 This document specifies the cubekit (Rust) client side of the Cube 2.0
 compositor overlay + transition surface. It MUST stay **feature-symmetric** with
@@ -74,7 +80,15 @@ enum OverlayInputMode { None, Modal } // "none" | "modal"
 Transition (`cube_proto::request::{TransitionKind, TransitionSpec}`):
 
 ```rust
-enum TransitionKind { Cut, Crossfade } // serde "cut" | "crossfade"
+// R5: six kinds (was Cut/Crossfade in the draft). serde snake_case tokens.
+enum TransitionKind {
+    Cut,              // "cut"
+    Crossfade,        // "crossfade"
+    Dissolve,         // "dissolve"
+    DipToBlack,       // "dip_to_black"
+    ParticleDissolve, // "particle_dissolve"
+    Push,             // "push"
+}
 
 struct TransitionSpec {
     kind: TransitionKind,
@@ -84,7 +98,11 @@ struct TransitionSpec {
 ```
 
 `cut` (or `duration_ms == 0`) is the hard-cut opt-out reproducing v6's abrupt
-swap. `wipe`/`dissolve`/`push` are reserved and NOT to be emitted by the client.
+swap. All six kinds are implemented by `cubed` and MAY be emitted (R5.8); the
+daemon advertises the set it supports in `hello`'s
+`capabilities.transition_kinds` (D8) and leniently decodes an unknown token to
+`cut`, so a newer client degrades rather than hard-failing a `launch`/`focus`.
+The stale draft's "wipe/dissolve/push are reserved" note no longer applies.
 
 ### 1.2 Buffer format (`cube_proto::value::Format`)
 
@@ -117,11 +135,14 @@ enum OverlayDismissReason { Released, FocusLost, Blanked } // serde snake_case
 ```
 
 On `overlay.dismissed` for an owned `layer`, the owner MUST stop presenting into
-that layer. Note cubekit's inherited enum has three named variants; libcube adds
-a forward-compat `Unknown` fallback for unrecognized wire tokens. Since cubekit
-decodes via serde into the inherited enum, unknown tokens fail to deserialize
-rather than mapping to `Unknown` — keep parity in spirit by treating any
-overlay-dismissal signal as "stop presenting into the layer".
+that layer. cubekit's inherited enum has three named variants and no `Unknown`
+(unlike libcube). **R5.5 resolution:** the SDK surfaces dismissal as
+`run::Event::OverlayDismissed { layer, reason: Option<OverlayDismissReason> }`
+(and `App::on_overlay_dismissed(layer, reason)`), where a **`reason == None`**
+carries a dismissal whose wire token this build does not recognise — the strict
+`WireEvent` decode is bypassed by a tolerant `overlay.dismissed` recovery
+(`local.rs::tolerant_dismissed_layer`) so an unknown reason still tells the owner
+to stop presenting, matching libcube's "stop presenting" parity in spirit.
 
 ### 1.5 Modal input — no new event type
 
@@ -141,10 +162,13 @@ already present for `hello`/`register`/`buffer.register`.
 Required capabilities (names indicative; keep symmetric with `Overlay.h`):
 
 1. **Acquire an overlay over self.**
-   `fn acquire_overlay(&mut self, z: Option<i32>, input: OverlayInputMode) -> Result<u32, OverlayError>`
-   - Sends `Request::OverlayAcquire`, awaits the OK `result.layer`, returns it.
+   `fn acquire_overlay(&mut self, input: OverlayInputMode, z: Option<i32>) -> Result<u32, OverlayError>`
+   (R5: argument order is `(input, z)` — the draft's `(z, input)` was never the
+   shipped order.)
+   - Sends `Request::OverlayAcquire`, awaits the OK `result.layer`, returns it,
+     and registers the layer's two ARGB8888 double-buffers up front (R5.2).
    - Maps `EPERM` to a distinct `OverlayError::NotPermitted` (≡
-     `cube::OverlayNotPermittedError`).
+     `cube::OverlayNotPermittedError`) and `EBUSY` to `OverlayError::Busy`.
 
 2. **Present an ARGB8888 buffer to the overlay layer.**
    Either extend present to carry an explicit target layer, or add an
@@ -175,22 +199,32 @@ Required capabilities (names indicative; keep symmetric with `Overlay.h`):
 
 ### Error type
 
-A backend overlay error MUST at minimum distinguish:
+`OverlayError` (R5.6 — the shipped taxonomy, at `cubekit::OverlayError`):
 - `NotPermitted` — `EPERM`, the connection lacks overlay capability (symmetric
   with libcube `OverlayNotPermittedError`);
-- a transport/protocol failure (connection closed, malformed/late response).
+- `Busy` — `EBUSY`, the overlay budget is exhausted (D2);
+- `InvalidLayer(u32)` — the layer is not a live overlay this connection owns
+  (`ENOENT`, or a local unknown-layer guard);
+- `Dismissed(u32)` — the daemon dismissed the layer; `present_overlay` after
+  dismissal returns this rather than silently sending (R5.7);
+- `NotSupported` — the backend has no overlay surface (fallback / remote);
+- `Transport(String)` — connection closed, request timed out (R5.7 bounds every
+  correlated request), or a malformed/late response.
+
+`present_overlay` returns `Result<(), OverlayError>` (not fire-and-forget): a
+present into an invalid or dismissed layer is an error, not a silent drop.
 
 ## 3. Feature-symmetry checklist vs libcube `include/cube/Overlay.h`
 
 | libcube (C++)                         | cubekit (Rust)                                  |
 |---------------------------------------|-------------------------------------------------|
 | `OverlayInputMode { None, Modal }`    | `cube_proto::request::OverlayInputMode`         |
-| `OverlayDismissReason {Released,FocusLost,Blanked,Unknown}` | `cube_proto::event::OverlayDismissReason` (no `Unknown`) |
-| `TransitionKind { Cut, Crossfade }`   | `cube_proto::request::TransitionKind`           |
+| `OverlayDismissReason {Released,FocusLost,Blanked,Unknown}` | `cube_proto::event::OverlayDismissReason` (no `Unknown`); cubekit surfaces `Option<…>`, `None` ≡ libcube's `Unknown` (R5.5) |
+| `TransitionKind {Cut,Crossfade,Dissolve,DipToBlack,ParticleDissolve,Push}` | `cube_proto::request::TransitionKind` (six kinds, R5.8) |
 | `TransitionSpec { kind, durationMs }` | `cube_proto::request::TransitionSpec`           |
 | `OverlayNotPermittedError` (`EPERM`)  | `OverlayError::NotPermitted` (`CubeError::EPERM`)|
 | acquire → present ARGB8888 → release  | `acquire_overlay` → present `layer` → `release_overlay` |
-| observe `overlay.dismissed`           | `Event::OverlayDismissed` via `poll_events`     |
+| observe `overlay.dismissed`           | `Event::OverlayDismissed` via `poll_events` + `App::on_overlay_dismissed` (R5.3) |
 | modal input on existing input path    | modal input via existing `poll_input`           |
 
 ## 4. Test target
@@ -203,5 +237,3 @@ keys withheld); and `launch`/`focus` carrying a `TransitionSpec` on the wire.
 
 Build/test: `cargo build --all-targets --locked`, `cargo test --locked`,
 `cargo clippy` (edition 2024, rust 1.93).
-</content>
-</invoke>

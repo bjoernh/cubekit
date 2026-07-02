@@ -445,6 +445,7 @@ fn input_events_map() {
         player: 2,
         name: "pad".to_owned(),
         vid_pid: Some("2dc8:9018".to_owned()),
+        hw_id: None,
     });
     assert!(
         wait_until(
@@ -484,6 +485,7 @@ fn buffer_release_recycles_the_id() {
         buffer_id: 1,
         seq: 2,
         reason: cube_proto::event::ReleaseReason::Displayed,
+        layer: None,
     });
     backend.present(&strip); // blocks until the release arrives, then reuses id 1
 
@@ -531,6 +533,7 @@ fn ring_exhaustion_blocks_until_release() {
         buffer_id: 0,
         seq: 1,
         reason: cube_proto::event::ReleaseReason::Displayed,
+        layer: None,
     });
     assert!(
         wait_until(|| done.load(Ordering::SeqCst) == 4, Duration::from_secs(2)),

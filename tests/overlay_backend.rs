@@ -345,7 +345,9 @@ fn modal_overlay_acquire_present_input_dismiss_release() {
     );
 
     // 2) Present an ARGB8888 frame into the overlay layer.
-    backend.present_overlay(layer, &argb_frame());
+    backend
+        .present_overlay(layer, &argb_frame())
+        .expect("overlay present should succeed");
     assert!(
         wait_until(
             || {
@@ -404,7 +406,7 @@ fn modal_overlay_acquire_present_input_dismiss_release() {
         wait_until(
             || backend.poll_events().contains(&cubekit::run::Event::OverlayDismissed {
                 layer: OVERLAY_LAYER,
-                reason: OverlayDismissReason::FocusLost,
+                reason: Some(OverlayDismissReason::FocusLost),
             }),
             Duration::from_secs(2),
         ),

@@ -25,6 +25,41 @@ pub enum BackendKind {
     Fallback,
 }
 
+/// A typed overlay / transition control-plane error (SDS v7 §5.13, §6.1 —
+/// remediation R5.6). Replaces the string-matched `anyhow` the overlay API used
+/// to return, so apps can branch on `NotPermitted` / `Busy` / `Dismissed`
+/// without inspecting message text. Feature-symmetric with libcube's overlay
+/// error taxonomy (`OverlayNotPermittedError` etc.).
+#[derive(Debug, thiserror::Error)]
+pub enum OverlayError {
+    /// `overlay.acquire` was rejected with `EPERM`: this app lacks overlay
+    /// capability (≡ libcube's `OverlayNotPermittedError`).
+    #[error("overlay.acquire denied: this app lacks overlay capability (EPERM)")]
+    NotPermitted,
+    /// The layer id is not (or no longer) a live overlay this connection owns —
+    /// e.g. a `present`/`release` for a never-acquired or already-released layer
+    /// (`ENOENT`/`EINVAL`, or a local unknown-layer guard).
+    #[error("overlay layer {0} is not a live overlay owned by this connection")]
+    InvalidLayer(u32),
+    /// The overlay budget is exhausted (`EBUSY`): too many overlays per
+    /// connection or globally (SDS v7 D2).
+    #[error("overlay.acquire denied: overlay budget exhausted (EBUSY)")]
+    Busy,
+    /// The overlay was dismissed by the daemon (`overlay.dismissed`); the owner
+    /// MUST stop presenting into it. Presenting after dismissal errors here
+    /// rather than silently sending into a torn-down layer (R5.7).
+    #[error("overlay layer {0} was dismissed; stop presenting into it")]
+    Dismissed(u32),
+    /// This backend does not implement the overlay/transition surface (the
+    /// fallback window and remote-UDP transports).
+    #[error("this backend does not support overlays / transitions")]
+    NotSupported,
+    /// A transport or protocol failure: the connection closed, the daemon hung
+    /// past the request timeout, or the response was malformed.
+    #[error("overlay control-plane transport error: {0}")]
+    Transport(String),
+}
+
 /// A fatal backend-selection error: the environment is ambiguous or names an
 /// unknown backend (cubekit-spec §4). The message names the matched table row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,5 +151,76 @@ pub trait Backend {
     /// tweak params with no `cubed`; local/remote rely on `cubed`'s control plane.
     fn wants_admin_socket(&self) -> bool {
         false
+    }
+
+    // ── Compositor overlay + transition surface (SDS v7 §5.13, §5.7.1, §6.1) ──
+    //
+    // Reachable from apps through `Frame` (see `crate::app`). Only the local
+    // control-plane backend implements them; the others report `NotSupported`.
+
+    /// Acquire a client overlay layer over this connection's own base
+    /// (`overlay.acquire`). `input` selects the input mode
+    /// ([`OverlayInputMode::Modal`] grabs non-reserved controller input to the
+    /// owner while the overlay is shown; [`OverlayInputMode::None`] is purely
+    /// visual). `z` is the optional stacking order (daemon default when `None`).
+    /// Returns the daemon-assigned `layer` id.
+    ///
+    /// # Errors
+    /// [`OverlayError::NotPermitted`] without overlay capability,
+    /// [`OverlayError::Busy`] over the overlay budget, or a transport failure.
+    fn acquire_overlay(
+        &mut self,
+        _input: cube_proto::OverlayInputMode,
+        _z: Option<i32>,
+    ) -> Result<u32, OverlayError> {
+        Err(OverlayError::NotSupported)
+    }
+
+    /// Present an `ARGB8888` frame into an overlay `layer` (from
+    /// [`acquire_overlay`](Backend::acquire_overlay)). `pixels` is one
+    /// `STRIP_WIDTH × STRIP_HEIGHT` strip in `0xAARRGGBB` order.
+    ///
+    /// # Errors
+    /// [`OverlayError::InvalidLayer`] for an unknown layer,
+    /// [`OverlayError::Dismissed`] once the daemon has dismissed it, or a
+    /// transport failure.
+    fn present_overlay(&mut self, _layer: u32, _pixels: &[u32]) -> Result<(), OverlayError> {
+        Err(OverlayError::NotSupported)
+    }
+
+    /// Release an overlay layer acquired with
+    /// [`acquire_overlay`](Backend::acquire_overlay) (`overlay.release`).
+    ///
+    /// # Errors
+    /// A daemon error (e.g. [`OverlayError::NotPermitted`] releasing a foreign
+    /// layer) or a transport failure.
+    fn release_overlay(&mut self, _layer: u32) -> Result<(), OverlayError> {
+        Err(OverlayError::NotSupported)
+    }
+
+    /// Request a focus change to `app`, optionally carrying a transition hint
+    /// (`launch`). `None` ⇒ the daemon's configured default.
+    ///
+    /// # Errors
+    /// A daemon error or a transport failure.
+    fn launch_app(
+        &mut self,
+        _app: &str,
+        _transition: Option<cube_proto::TransitionSpec>,
+    ) -> Result<(), OverlayError> {
+        Err(OverlayError::NotSupported)
+    }
+
+    /// Request a focus change to an already-running `app`, optionally carrying a
+    /// transition hint (`focus`).
+    ///
+    /// # Errors
+    /// A daemon error or a transport failure.
+    fn focus_app(
+        &mut self,
+        _app: &str,
+        _transition: Option<cube_proto::TransitionSpec>,
+    ) -> Result<(), OverlayError> {
+        Err(OverlayError::NotSupported)
     }
 }

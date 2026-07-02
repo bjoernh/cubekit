@@ -38,12 +38,15 @@ pub enum Event {
     /// `overlay.dismissed {layer, reason}` (SDS v7 §5.13, §6.1): a client overlay
     /// this app acquired is no longer composed — the owner MUST stop presenting
     /// into `layer`. Purely informational to the run-state machine (it does not
-    /// change focus/power); the app reacts via [`crate::backend::Backend::poll_events`].
+    /// change focus/power); the app reacts via [`crate::backend::Backend::poll_events`]
+    /// / [`crate::app::App::on_overlay_dismissed`].
     OverlayDismissed {
         /// The overlay layer id (as returned by `acquire_overlay`).
         layer: u32,
-        /// Why the overlay was dismissed.
-        reason: cube_proto::event::OverlayDismissReason,
+        /// Why the overlay was dismissed. `None` when the daemon sent a reason
+        /// token this build of `cube-proto` does not know (tolerant decode, R5.5):
+        /// the app MUST still stop presenting into `layer`, regardless of reason.
+        reason: Option<cube_proto::event::OverlayDismissReason>,
     },
 }
 
