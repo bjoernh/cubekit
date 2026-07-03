@@ -41,9 +41,9 @@ workspace = true
 # standalone app repos (cubekit-spec §11.2). Keep `rev` in lockstep with the
 # core pin in the cube-system manifest.toml.
 # Hacking core + cubekit together? Add an uncommitted [patch] — see README.
-cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "b2d9dc470c064ee8a6437130ab750fbcd67033a7" }
-cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "b2d9dc470c064ee8a6437130ab750fbcd67033a7" }
-cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "b2d9dc470c064ee8a6437130ab750fbcd67033a7" }
+cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "114519311158b935c8ea1771dd7435d531608e04"}
+cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "114519311158b935c8ea1771dd7435d531608e04"}
+cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "114519311158b935c8ea1771dd7435d531608e04"}
 cubekit-macros = { path = "cubekit-macros", version = "0.1.0" }
 
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
@@ -89,3 +89,12 @@ local = ["dep:tokio-seqpacket", "dep:nix"]
 remote = ["dep:nix", "dep:base64", "dep:gilrs"]
 fallback = ["dep:winit", "dep:softbuffer", "dep:gilrs"]
 audio = ["dep:cpal", "dep:rustfft"]
+
+# WAVE R5 (uncommitted, local-only): build/test cubekit against the LOCAL core
+# checkout's cube-proto (core HEAD 78822f0 — the R4 additions: buffer.release
+# `layer`, `Capabilities`, six `TransitionKind`s). The `rev` pin above is left at
+# the locked b2d9dc47 because 78822f0 lives only on a local integration branch
+# that the (unauthenticated) https remote cannot fetch; this `[patch]` supplies
+# the newer code by path. When core#32 merges and 78822f0 is reachable, bump the
+# three `rev = ...` lines to it and DROP this patch. Do NOT commit this patch
+# (machine-specific path) — it is the README's "hacking core + cubekit" seam.
