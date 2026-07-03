@@ -938,14 +938,11 @@ fn route_packet(
     }
 
     let Ok(event) = serde_json::from_slice::<WireEvent>(bytes) else {
-        // The strict `WireEvent` decode can only fail on a known-shape event with
-        // a novel enum token — chiefly an `overlay.dismissed` with an unknown
-        // `reason`. Tolerantly recover it so the owner still learns to stop
-        // presenting (R5.5); anything else is genuinely unparseable and dropped.
-        if let Some(layer) = tolerant_dismissed_layer(bytes) {
-            let _ = event_tx.send(Event::OverlayDismissed { layer, reason: None });
-            let _ = wake_tx.send(());
-        }
+        // A genuinely unparseable packet — dropped. Note an `overlay.dismissed`
+        // with a `reason` token this build does not know no longer lands here:
+        // `OverlayDismissReason::Unknown` (`#[serde(other)]`, LEDCube/cube#33)
+        // makes that strict decode always succeed, so the former tolerant
+        // recovery path (R5.5) is no longer needed.
         return;
     };
     let send_event = |e: Event| {
@@ -1004,10 +1001,7 @@ fn route_packet(
         // A client overlay this app acquired is no longer composed; surface it so
         // the app stops presenting into that layer (SDS v7 §5.13, §6.1).
         WireEvent::OverlayDismissed { layer, reason } => {
-            send_event(Event::OverlayDismissed {
-                layer,
-                reason: Some(reason),
-            });
+            send_event(Event::OverlayDismissed { layer, reason });
         }
         WireEvent::InputSnapshot { keys, abs, player, .. } => {
             for (code, value) in &keys {
@@ -1289,19 +1283,6 @@ async fn register_overlay_buffers_io(
     Ok(())
 }
 
-/// Tolerant `overlay.dismissed` recovery (R5.5): when the strict `WireEvent`
-/// decode fails, check whether the packet is an `overlay.dismissed` with an
-/// unknown `reason` token and, if so, extract its `layer`. Returns `None` for
-/// any other unparseable packet.
-fn tolerant_dismissed_layer(bytes: &[u8]) -> Option<u32> {
-    let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    if v.get("event")?.as_str()? != "overlay.dismissed" {
-        return None;
-    }
-    let layer = v.get("layer")?.as_u64()?;
-    u32::try_from(layer).ok()
-}
-
 /// Create a `memfd`, size it, fill it with zeros, and seal it
 /// `SHRINK|GROW|SEAL` (no `F_SEAL_WRITE` — cubed needs to map it; the app keeps
 /// writing pixels, SDS §5.1).
@@ -1347,25 +1328,31 @@ mod tests {
         assert_eq!(button_for("btn_a"), Some(Button::A));
     }
 
-    /// R5.5 tolerant dismissal decode: an `overlay.dismissed` whose `reason`
-    /// token this build does not know still yields its `layer` (so the owner is
-    /// told to stop presenting), while genuinely unrelated / unparseable packets
-    /// yield `None`.
+    /// LEDCube/cube#33: an `overlay.dismissed` whose `reason` token this build
+    /// does not know now decodes *strictly* through `WireEvent` to
+    /// `OverlayDismissReason::Unknown` (the `#[serde(other)]` catch-all) — the
+    /// former tolerant recovery path is gone. Known reasons still decode to their
+    /// variants.
     #[test]
-    fn tolerant_dismissed_layer_recovers_unknown_reason() {
-        use super::tolerant_dismissed_layer;
-        // Unknown reason token — the strict `WireEvent` enum decode would fail,
-        // but the layer is still recovered.
-        let unknown = br#"{"event":"overlay.dismissed","layer":9,"reason":"supernova"}"#;
-        assert_eq!(tolerant_dismissed_layer(unknown), Some(9));
-        // A known reason is also recoverable (the fallback is a superset).
-        let known = br#"{"event":"overlay.dismissed","layer":3,"reason":"released"}"#;
-        assert_eq!(tolerant_dismissed_layer(known), Some(3));
-        // A different event is not a dismissal.
-        let other = br#"{"event":"focus.gained"}"#;
-        assert_eq!(tolerant_dismissed_layer(other), None);
-        // Garbage is not a dismissal.
-        assert_eq!(tolerant_dismissed_layer(b"not json"), None);
+    fn overlay_dismissed_unknown_reason_decodes_strictly_to_unknown() {
+        use cube_proto::event::OverlayDismissReason;
+        use cube_proto::Event as WireEvent;
+
+        let unknown: WireEvent =
+            serde_json::from_slice(br#"{"event":"overlay.dismissed","layer":9,"reason":"supernova"}"#)
+                .expect("an unknown reason must decode, not fail strict decode");
+        assert!(matches!(
+            unknown,
+            WireEvent::OverlayDismissed { layer: 9, reason: OverlayDismissReason::Unknown }
+        ));
+
+        let known: WireEvent =
+            serde_json::from_slice(br#"{"event":"overlay.dismissed","layer":3,"reason":"released"}"#)
+                .expect("a known reason decodes to its variant");
+        assert!(matches!(
+            known,
+            WireEvent::OverlayDismissed { layer: 3, reason: OverlayDismissReason::Released }
+        ));
     }
 
     /// The full on-cube event path: a folded-dpad `btn`/`up` event decodes to a
