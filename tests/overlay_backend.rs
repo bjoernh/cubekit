@@ -406,7 +406,7 @@ fn modal_overlay_acquire_present_input_dismiss_release() {
         wait_until(
             || backend.poll_events().contains(&cubekit::run::Event::OverlayDismissed {
                 layer: OVERLAY_LAYER,
-                reason: Some(OverlayDismissReason::FocusLost),
+                reason: OverlayDismissReason::FocusLost,
             }),
             Duration::from_secs(2),
         ),

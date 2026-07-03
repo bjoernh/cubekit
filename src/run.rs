@@ -43,10 +43,12 @@ pub enum Event {
     OverlayDismissed {
         /// The overlay layer id (as returned by `acquire_overlay`).
         layer: u32,
-        /// Why the overlay was dismissed. `None` when the daemon sent a reason
-        /// token this build of `cube-proto` does not know (tolerant decode, R5.5):
-        /// the app MUST still stop presenting into `layer`, regardless of reason.
-        reason: Option<cube_proto::event::OverlayDismissReason>,
+        /// Why the overlay was dismissed. A reason token this build of
+        /// `cube-proto` does not know decodes to
+        /// [`cube_proto::event::OverlayDismissReason::Unknown`] (the
+        /// `#[serde(other)]` catch-all, LEDCube/cube#33): the app MUST stop
+        /// presenting into `layer` regardless of reason.
+        reason: cube_proto::event::OverlayDismissReason,
     },
 }
 

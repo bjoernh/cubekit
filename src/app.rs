@@ -155,15 +155,16 @@ pub trait App: Sized {
 
     /// A client overlay this app acquired was dismissed by the daemon
     /// (`overlay.dismissed`, SDS v7 §5.13, §6.1 — remediation R5.3). The app MUST
-    /// stop presenting into `layer`; `reason` is why (or `None` when the daemon
-    /// sent a reason token this build does not recognise — still stop presenting).
-    /// Default: no-op. Delivered from the main loop as the matching lifecycle
-    /// event is drained, before the next frame.
+    /// stop presenting into `layer`; `reason` is why. A reason token this build
+    /// does not recognise arrives as
+    /// [`cube_proto::event::OverlayDismissReason::Unknown`] (LEDCube/cube#33) —
+    /// still stop presenting. Default: no-op. Delivered from the main loop as the
+    /// matching lifecycle event is drained, before the next frame.
     fn on_overlay_dismissed(
         &mut self,
         _ctx: &mut Ctx<Self::Params>,
         _layer: u32,
-        _reason: Option<cube_proto::event::OverlayDismissReason>,
+        _reason: cube_proto::event::OverlayDismissReason,
     ) {
     }
 }

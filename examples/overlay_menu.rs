@@ -157,11 +157,11 @@ impl App for OverlayMenu {
         &mut self,
         _ctx: &mut Ctx<NoParams>,
         layer: u32,
-        reason: Option<OverlayDismissReason>,
+        reason: OverlayDismissReason,
     ) {
         // The daemon took our overlay away (focus lost, blanked, or released):
-        // stop presenting into it. `reason == None` means an unrecognised token —
-        // still stop.
+        // stop presenting into it. An unrecognised token arrives as
+        // `OverlayDismissReason::Unknown` — still stop.
         if self.layer == Some(layer) {
             self.layer = None;
             eprintln!("overlay-menu: overlay {layer} dismissed ({reason:?})");

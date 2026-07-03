@@ -534,6 +534,16 @@ fn golden_wire_fixtures_decode() {
         dismissed,
         WireEvent::OverlayDismissed { layer: 7, reason: OverlayDismissReason::Released }
     ));
+    // The forward-compat contract artifact (LEDCube/cube#33): an
+    // `overlay.dismissed` carrying a `reason` token this build does not know
+    // decodes strictly to `OverlayDismissReason::Unknown` — the same catch-all
+    // libcube maps to, so both SDKs converge on one shape.
+    let unknown: WireEvent =
+        serde_json::from_slice(&read("overlay_dismissed_unknown_reason.json")).unwrap();
+    assert!(matches!(
+        unknown,
+        WireEvent::OverlayDismissed { layer: 7, reason: OverlayDismissReason::Unknown }
+    ));
 
     // launch carries a TransitionSpec.
     let launch: Request = serde_json::from_slice(&read("transition_on_launch.json")).unwrap();
@@ -543,7 +553,8 @@ fn golden_wire_fixtures_decode() {
         }
         other => panic!("expected launch, got {other:?}"),
     }
-    // (The unknown-reason tolerant-decode path — R5.5 — is unit-tested in
-    //  `src/backend/local.rs::tests` against a raw wire packet the typed
-    //  `WireEvent` cannot express.)
+    // (The unknown-reason strict decode → `OverlayDismissReason::Unknown` is
+    //  also unit-tested in `src/backend/local.rs::tests`; LEDCube/cube#33 folded
+    //  the former R5.5 tolerant-recovery path into the proto enum's
+    //  `#[serde(other)]` catch-all.)
 }
