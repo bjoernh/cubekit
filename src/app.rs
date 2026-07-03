@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, OverlayError};
 use crate::input::{Joystick, Players};
 use crate::params::{ParamStore, Params};
 use crate::persistence;
@@ -97,6 +97,11 @@ pub struct AppInfo {
     pub requires: Requires,
     /// Target frame rate (frames per second).
     pub fps: f32,
+    /// Whether this app may acquire a client overlay over itself (manifest
+    /// `[overlay] provides`, SDS v7 §5.13 — remediation R2.4/R5.3). `cubed` grants
+    /// the overlay capability only to apps that declare it; leave `false` unless
+    /// the app calls [`Frame::acquire_overlay`].
+    pub overlay_provides: bool,
 }
 
 impl AppInfo {
@@ -113,6 +118,7 @@ impl AppInfo {
             idle_blank: false,
             requires: Requires::none(),
             fps: 30.0,
+            overlay_provides: false,
         }
     }
 }
@@ -146,6 +152,21 @@ pub trait App: Sized {
 
     /// Shutdown initiated. Hard budget: milliseconds. Default: no-op.
     fn on_stop(&mut self, _ctx: &mut Ctx<Self::Params>) {}
+
+    /// A client overlay this app acquired was dismissed by the daemon
+    /// (`overlay.dismissed`, SDS v7 §5.13, §6.1 — remediation R5.3). The app MUST
+    /// stop presenting into `layer`; `reason` is why. A reason token this build
+    /// does not recognise arrives as
+    /// [`cube_proto::event::OverlayDismissReason::Unknown`] (LEDCube/cube#33) —
+    /// still stop presenting. Default: no-op. Delivered from the main loop as the
+    /// matching lifecycle event is drained, before the next frame.
+    fn on_overlay_dismissed(
+        &mut self,
+        _ctx: &mut Ctx<Self::Params>,
+        _layer: u32,
+        _reason: cube_proto::event::OverlayDismissReason,
+    ) {
+    }
 }
 
 /// The persistent app context, available in `init` and the lifecycle hooks
@@ -267,6 +288,10 @@ pub struct Frame<'a, P: Params> {
     elapsed: Duration,
     frame_index: u64,
     imu: crate::imu::ImuView<'a>,
+    /// The live backend, exposed for the compositor overlay + transition surface
+    /// (SDS v7 §5.13, §6.1 — remediation R5.3). Only the overlay/transition verbs
+    /// are re-exposed on `Frame`; the loop owns present/pacing.
+    overlay: &'a mut dyn Backend,
     #[cfg(feature = "audio")]
     audio: Option<Arc<crate::audio::AudioSnapshot>>,
 }
@@ -380,6 +405,69 @@ impl<P: Params> Frame<'_, P> {
     pub fn audio(&self) -> crate::audio::AudioView<'_> {
         crate::audio::AudioView::new(self.audio.as_deref())
     }
+
+    // ── Compositor overlay + transition surface (SDS v7 §5.13, §5.7.1, §6.1) ──
+    //
+    // Feature-symmetric with libcube's overlay API. Only the local control-plane
+    // backend implements these; the others return [`OverlayError::NotSupported`].
+    // Dismissal is delivered separately via [`App::on_overlay_dismissed`].
+
+    /// Acquire a client overlay layer over this app's own base
+    /// (`overlay.acquire`). See [`crate::backend::Backend::acquire_overlay`].
+    ///
+    /// # Errors
+    /// [`OverlayError`] on a permission/budget/transport failure.
+    pub fn acquire_overlay(
+        &mut self,
+        input: crate::OverlayInputMode,
+        z: Option<i32>,
+    ) -> Result<u32, OverlayError> {
+        self.overlay.acquire_overlay(input, z)
+    }
+
+    /// Present an `ARGB8888` frame (`0xAARRGGBB` per pixel) into an overlay
+    /// `layer`. See [`crate::backend::Backend::present_overlay`].
+    ///
+    /// # Errors
+    /// [`OverlayError`] for an invalid/dismissed layer or a transport failure.
+    pub fn present_overlay(&mut self, layer: u32, pixels: &[u32]) -> Result<(), OverlayError> {
+        self.overlay.present_overlay(layer, pixels)
+    }
+
+    /// Release an overlay layer (`overlay.release`). See
+    /// [`crate::backend::Backend::release_overlay`].
+    ///
+    /// # Errors
+    /// [`OverlayError`] on a daemon or transport failure.
+    pub fn release_overlay(&mut self, layer: u32) -> Result<(), OverlayError> {
+        self.overlay.release_overlay(layer)
+    }
+
+    /// Request a focus change to `app` with an optional transition hint
+    /// (`launch`). See [`crate::backend::Backend::launch_app`].
+    ///
+    /// # Errors
+    /// [`OverlayError`] on a daemon or transport failure.
+    pub fn launch_app(
+        &mut self,
+        app: &str,
+        transition: Option<crate::TransitionSpec>,
+    ) -> Result<(), OverlayError> {
+        self.overlay.launch_app(app, transition)
+    }
+
+    /// Request a focus change to a running `app` with an optional transition hint
+    /// (`focus`). See [`crate::backend::Backend::focus_app`].
+    ///
+    /// # Errors
+    /// [`OverlayError`] on a daemon or transport failure.
+    pub fn focus_app(
+        &mut self,
+        app: &str,
+        transition: Option<crate::TransitionSpec>,
+    ) -> Result<(), OverlayError> {
+        self.overlay.focus_app(app, transition)
+    }
 }
 
 /// The frame period for a target `fps` (clamped to a sane minimum so a zero or
@@ -453,6 +541,11 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
 
         // b. Drain lifecycle events → run-state edges → hooks.
         for ev in backend.poll_events() {
+            // Overlay dismissal carries no run-state edge; deliver it straight to
+            // the app so it stops presenting into the dismissed layer (R5.3).
+            if let crate::run::Event::OverlayDismissed { layer, reason } = ev {
+                app.on_overlay_dismissed(&mut ctx, layer, reason);
+            }
             for action in state.apply(ev) {
                 match action {
                     Action::Pause(causes) => app.on_pause(&mut ctx, causes),
@@ -504,6 +597,7 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
                     elapsed,
                     frame_index,
                     imu: crate::imu::ImuView::new(imu_source.state()),
+                    overlay: &mut backend,
                     #[cfg(feature = "audio")]
                     audio: ctx.audio.as_ref().map(crate::audio::AudioCapture::latest),
                 };

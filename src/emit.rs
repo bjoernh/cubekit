@@ -11,7 +11,9 @@
 
 use semver::{Version, VersionReq};
 
-use cube_config::{AppSection, Manifest, ManifestCategory, PowerSection, RequiresSection};
+use cube_config::{
+    AppSection, Manifest, ManifestCategory, OverlaySection, PowerSection, RequiresSection,
+};
 
 use crate::app::{AppInfo, Category, Input, Requires, Sensor};
 use crate::params::Params;
@@ -86,6 +88,12 @@ pub fn emit_manifest(info: &AppInfo) -> String {
             network,
         }),
         power: Some(PowerSection { idle_blank: info.idle_blank }),
+        // Emit `[overlay] provides = true` only when the app declares it, so
+        // `cubed` grants the overlay capability (SDS v7 §5.13, R2.4/R5.3). Omit
+        // the table otherwise (≡ `provides = false`).
+        overlay: info
+            .overlay_provides
+            .then_some(OverlaySection { provides: true }),
     };
 
     cube_config::manifest_to_toml(&manifest)

@@ -28,7 +28,14 @@ pub mod runtime;
 pub mod topo;
 
 pub use app::{run_app, run_with_backend, App, AppInfo, Ctx, Frame};
+pub use backend::OverlayError;
 pub use cubekit_macros::{main, ParamEnum, Params};
+
+// The compositor overlay + transition wire vocabulary (SDS v7 §5.13, §6.1),
+// re-exported at the crate root so apps use `cubekit::TransitionKind` etc.
+// directly instead of the `__private`-only path (R5.4).
+pub use cube_proto::event::OverlayDismissReason;
+pub use cube_proto::{OverlayInputMode, TransitionKind, TransitionSpec};
 
 /// Implementation details used by the derive macros. Not part of the public API.
 ///
