@@ -102,6 +102,22 @@ pub struct AppInfo {
     /// the overlay capability only to apps that declare it; leave `false` unless
     /// the app calls [`Frame::acquire_overlay`].
     pub overlay_provides: bool,
+    /// Optional accent token from the closed core-owned palette (manifest
+    /// `[app] accent`, SDS v7.1 §A1/§A2). `None` ⇒ omitted from the manifest,
+    /// companion default.
+    pub accent: Option<cube_config::Accent>,
+    /// Optional short blurb for the companion Arcade sub-line (manifest
+    /// `[app] description`, SDS v7.1 §A1). `None` ⇒ omitted.
+    pub description: Option<&'static str>,
+    /// Optional preview image/gif filename, resolved flat in the app's install
+    /// directory next to `manifest.toml` (manifest `[app] preview`, SDS v7.1
+    /// §A1/§A3). `None` ⇒ omitted.
+    pub preview: Option<&'static str>,
+    /// Optional structured player count `(min, max)` — mapped to
+    /// `cube_config::Players { min, max }` on emit (manifest `[app] players`,
+    /// SDS v7.1 §A1). Validated `min >= 1, min <= max` by the loader; omit for
+    /// non-player apps (visualizers/utilities). `None` ⇒ omitted.
+    pub players: Option<(u32, u32)>,
 }
 
 impl AppInfo {
@@ -119,6 +135,10 @@ impl AppInfo {
             requires: Requires::none(),
             fps: 30.0,
             overlay_provides: false,
+            accent: None,
+            description: None,
+            preview: None,
+            players: None,
         }
     }
 }

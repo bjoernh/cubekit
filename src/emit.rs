@@ -77,6 +77,14 @@ pub fn emit_manifest(info: &AppInfo) -> String {
             version,
             category: manifest_category(info.category),
             icon: None,
+            // App catalog metadata (SDS v7.1 §A1). Each is emitted only when the
+            // app declares it; `manifest_to_toml` omits `None` fields.
+            accent: info.accent,
+            description: info.description.map(str::to_owned),
+            preview: info.preview.map(str::to_owned),
+            players: info
+                .players
+                .map(|(min, max)| cube_config::Players { min, max }),
         },
         requires: Some(RequiresSection {
             libcube: None,
