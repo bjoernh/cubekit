@@ -25,8 +25,8 @@ use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
 use cube_proto::{
-    CubeErrno, Event as WireEvent, Format, HelloResult, OverlayInputMode, Request, Response,
-    ResponseBody, TransitionSpec,
+    CubeErrno, Event as WireEvent, Format, HelloResult, OverlayInputMode, ParamValue, Request,
+    Response, ResponseBody, TransitionSpec,
 };
 use embedded_graphics::pixelcolor::IntoStorage;
 use nix::fcntl::{FcntlArg, SealFlag, fcntl};
@@ -176,6 +176,10 @@ pub struct LocalBackend {
     free_rx: Receiver<u32>,
     event_rx: Receiver<Event>,
     input_rx: Receiver<(u8, RawEvent)>,
+    /// Parameter changes cubed has pushed for this app: the startup `get-all`
+    /// seed, then every `param.changed` / `params.changed` fan-out over the
+    /// control connection. Drained by [`poll_param_changes`](super::Backend::poll_param_changes).
+    param_rx: Receiver<(String, ParamValue)>,
     /// One token per inbound message — lets [`wait_next`](Self::wait_next) park
     /// while paused and wake promptly on any event.
     wake_rx: Receiver<()>,
@@ -220,6 +224,7 @@ impl LocalBackend {
         let (overlay_free_tx, overlay_free_rx) = mpsc::channel::<u32>();
         let (event_tx, event_rx) = mpsc::channel::<Event>();
         let (input_tx, input_rx) = mpsc::channel::<(u8, RawEvent)>();
+        let (param_tx, param_rx) = mpsc::channel::<(String, ParamValue)>();
         let (wake_tx, wake_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<anyhow::Result<()>>();
 
@@ -236,6 +241,7 @@ impl LocalBackend {
                     &overlay_free_tx,
                     &event_tx,
                     &input_tx,
+                    &param_tx,
                     &wake_tx,
                     &ready_tx,
                 );
@@ -248,6 +254,7 @@ impl LocalBackend {
                 free_rx,
                 event_rx,
                 input_rx,
+                param_rx,
                 wake_rx,
                 io: Some(io),
                 free: (0..NUM_BUFFERS).collect(),
@@ -386,6 +393,10 @@ impl super::Backend for LocalBackend {
 
     fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
         self.input_rx.try_iter().collect()
+    }
+
+    fn poll_param_changes(&mut self) -> Vec<(String, ParamValue)> {
+        self.param_rx.try_iter().collect()
     }
 
     fn acquire_overlay(
@@ -632,6 +643,7 @@ fn io_main(
     overlay_free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
     input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
     ready_tx: &mpsc::Sender<anyhow::Result<()>>,
 ) {
@@ -647,7 +659,7 @@ fn io_main(
     };
 
     rt.block_on(async move {
-        let (conn, memfds) = match setup(&socket_path, &name, &mode).await {
+        let (conn, memfds) = match setup(&socket_path, &name, &mode, param_tx).await {
             Ok(x) => x,
             Err(e) => {
                 let _ = ready_tx.send(Err(e));
@@ -663,6 +675,7 @@ fn io_main(
             overlay_free_tx,
             event_tx,
             input_tx,
+            param_tx,
             wake_tx,
         )
         .await;
@@ -675,6 +688,7 @@ async fn setup(
     socket_path: &std::path::Path,
     name: &str,
     mode: &str,
+    param_tx: &mpsc::Sender<(String, ParamValue)>,
 ) -> anyhow::Result<(UnixSeqpacket, Vec<OwnedFd>)> {
     let conn = UnixSeqpacket::connect(socket_path)
         .await
@@ -770,7 +784,52 @@ async fn setup(
         memfds.push(fd);
     }
 
+    // Seed the app's ParamStore from cubed's authoritative values (SDS §5.4;
+    // libcube's `fetchInitialParams` does the same). cubed owns the persisted
+    // parameter store and validated any `set` issued while this app was stopped;
+    // `get-all` pulls that current snapshot so the first frame renders with the
+    // right values, and the subsequent `param.changed` fan-out keeps it live.
+    // Best-effort: a daemon that does not answer `get-all` must not sink the
+    // whole connection, so a failure here is logged and the app falls back to
+    // its schema/persisted defaults.
+    match seed_params_via_get_all(&conn, name).await {
+        Ok(seed) => {
+            for (key, value) in seed {
+                let _ = param_tx.send((key, value));
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "get-all param seed failed; using local defaults");
+        }
+    }
+
     Ok((conn, memfds))
+}
+
+/// Issue `get-all` for `name` and return cubed's current `(key, value)` snapshot.
+/// The response body is `{ "seq": u64, "values": { key: ParamValue } }`
+/// (`cubed` packet_dispatch `GetAll`).
+async fn seed_params_via_get_all(
+    conn: &UnixSeqpacket,
+    name: &str,
+) -> anyhow::Result<Vec<(String, ParamValue)>> {
+    send_json(
+        conn,
+        &Request::GetAll {
+            id: 100,
+            app: name.to_owned(),
+        },
+    )
+    .await?;
+    let result = expect_ok(recv_response(conn).await?, "get-all")?;
+    let values = result
+        .as_ref()
+        .and_then(|v| v.get("values"))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let map: std::collections::BTreeMap<String, ParamValue> =
+        serde_json::from_value(values).context("decoding get-all values")?;
+    Ok(map.into_iter().collect())
 }
 
 /// The steady-state I/O loop: forward `present` commands and route inbound
@@ -788,6 +847,7 @@ async fn run_loop(
     overlay_free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
     input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
 ) {
     let mut next_id: u64 = 1000;
@@ -849,6 +909,7 @@ async fn run_loop(
                         overlay_free_tx,
                         event_tx,
                         input_tx,
+                        param_tx,
                         wake_tx,
                     )
                     .await;
@@ -884,8 +945,8 @@ async fn run_loop(
                     next_id += 1;
                     let req = kind.into_request(next_id);
                     let result = send_request(
-                        conn, next_id, &req, free_tx, overlay_free_tx, event_tx, input_tx, wake_tx,
-                        &overlay_layer_of,
+                        conn, next_id, &req, free_tx, overlay_free_tx, event_tx, input_tx,
+                        param_tx, wake_tx, &overlay_layer_of,
                     )
                     .await;
                     // If the request hit the wire but the connection then died,
@@ -896,7 +957,7 @@ async fn run_loop(
             },
             res = recv_packet(conn) => {
                 if let Ok(bytes) = res {
-                    route_packet(&bytes, free_tx, overlay_free_tx, &overlay_layer_of, event_tx, input_tx, wake_tx);
+                    route_packet(&bytes, free_tx, overlay_free_tx, &overlay_layer_of, event_tx, input_tx, param_tx, wake_tx);
                 } else {
                     // cubed closed the connection — treat as a supervised stop.
                     let _ = event_tx.send(Event::Sigterm);
@@ -921,6 +982,7 @@ fn route_packet(
     overlay_layer_of: &HashMap<u32, u32>,
     event_tx: &mpsc::Sender<Event>,
     input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
 ) {
     // Events carry an `"event"` discriminator; responses carry `"id"`/`"ok"`.
@@ -1002,6 +1064,20 @@ fn route_packet(
         // the app stops presenting into that layer (SDS v7 §5.13, §6.1).
         WireEvent::OverlayDismissed { layer, reason } => {
             send_event(Event::OverlayDismissed { layer, reason });
+        }
+        // Parameter fan-out: cubed auto-subscribes each registered app to its own
+        // `param.changed` / `params.changed` and delivers them here (SDS §5.4).
+        // Forward the (key, value) pairs so the main loop applies them to the
+        // app's ParamStore — without this a `cubectl set` never reaches the
+        // running animation. The `app`/`seq`/`source` fields are cubed's routing
+        // metadata; the app store is single-writer here and needs only the value.
+        WireEvent::ParamChanged { key, value, .. } => {
+            let _ = param_tx.send((key, value));
+        }
+        WireEvent::ParamsChanged { values, .. } => {
+            for (key, value) in values {
+                let _ = param_tx.send((key, value));
+            }
         }
         WireEvent::InputSnapshot { keys, abs, player, .. } => {
             for (code, value) in &keys {
@@ -1170,6 +1246,7 @@ async fn recv_correlated_response(
     overlay_layer_of: &HashMap<u32, u32>,
     event_tx: &mpsc::Sender<Event>,
     input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
 ) -> anyhow::Result<Response> {
     loop {
@@ -1185,6 +1262,7 @@ async fn recv_correlated_response(
                 overlay_layer_of,
                 event_tx,
                 input_tx,
+                param_tx,
                 wake_tx,
             );
             continue;
@@ -1209,6 +1287,7 @@ async fn send_request(
     overlay_free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
     input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
     overlay_layer_of: &HashMap<u32, u32>,
 ) -> anyhow::Result<Response> {
@@ -1221,6 +1300,7 @@ async fn send_request(
         overlay_layer_of,
         event_tx,
         input_tx,
+        param_tx,
         wake_tx,
     )
     .await
@@ -1242,6 +1322,7 @@ async fn register_overlay_buffers_io(
     overlay_free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
     input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
 ) -> anyhow::Result<()> {
     for buffer_id in buffer_ids {
@@ -1272,6 +1353,7 @@ async fn register_overlay_buffers_io(
                 overlay_layer_of,
                 event_tx,
                 input_tx,
+                param_tx,
                 wake_tx,
             )
             .await?,

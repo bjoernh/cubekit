@@ -43,6 +43,9 @@ struct MockConfig {
     /// Reply EBADREQ to this many register attempts, then OK (models the
     /// supervised MainPID race that clears after a few tens of ms).
     register_ebadreq_retries: u32,
+    /// The `(key, value)` snapshot returned to the client's startup `get-all`
+    /// (the parameter seed, SDS §5.4). Empty ⇒ `{}`.
+    param_seed: Vec<(String, cube_proto::ParamValue)>,
 }
 
 impl Default for MockConfig {
@@ -51,6 +54,7 @@ impl Default for MockConfig {
             protocol_version: "1.1".to_owned(),
             register_error: None,
             register_ebadreq_retries: 0,
+            param_seed: Vec::new(),
         }
     }
 }
@@ -163,7 +167,7 @@ async fn run_mock(
         send_resp(&conn, ok_with(id, None)).await;
     }
 
-    // steady loop: drain presents, emit scripted events.
+    // steady loop: drain presents, answer get-all, emit scripted events.
     loop {
         tokio::select! {
             ev = ev_rx.recv() => match ev {
@@ -171,13 +175,18 @@ async fn run_mock(
                 None => break,
             },
             pkt = recv_packet(&conn) => match pkt {
-                Ok(bytes) => {
-                    if let Ok(Request::Present { seq, buffer_id, .. }) =
-                        serde_json::from_slice::<Request>(&bytes)
-                    {
+                Ok(bytes) => match serde_json::from_slice::<Request>(&bytes) {
+                    Ok(Request::Present { seq, buffer_id, .. }) => {
                         state.lock().unwrap().presents.push((seq, buffer_id));
                     }
-                }
+                    Ok(Request::GetAll { id, .. }) => {
+                        let values: std::collections::BTreeMap<String, cube_proto::ParamValue> =
+                            cfg.param_seed.iter().cloned().collect();
+                        let body = serde_json::json!({ "seq": 0, "values": values });
+                        send_resp(&conn, ok_with(id, Some(body))).await;
+                    }
+                    _ => {}
+                },
                 Err(()) => break,
             },
         }
@@ -540,4 +549,106 @@ fn ring_exhaustion_blocks_until_release() {
         "fourth present should unblock after a buffer.release"
     );
     worker.join().unwrap();
+}
+
+// ── parameter propagation (LEDCube/cube-system#21) ────────────────────────────
+
+/// Drain `poll_param_changes` until `pred` matches one or the timeout elapses.
+fn wait_for_param(
+    backend: &mut LocalBackend,
+    pred: impl Fn(&(String, cube_proto::ParamValue)) -> bool,
+    timeout: Duration,
+) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if backend.poll_param_changes().iter().any(&pred) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+/// A live `param.changed` fan-out (what cubed sends for a `cubectl set`) is
+/// surfaced through `poll_param_changes` so the main loop can apply it to the
+/// app's ParamStore. Without this the running animation never sees the change
+/// (LEDCube/cube-system#21).
+#[test]
+fn param_changed_event_is_surfaced() {
+    let mock = Mock::start(MockConfig::default());
+    let mut backend = mock.backend().unwrap();
+    mock.emit(WireEvent::ParamChanged {
+        app: "picture".to_owned(),
+        seq: 1,
+        key: "palette".to_owned(),
+        value: cube_proto::ParamValue::Enum("ClassicGreen".to_owned()),
+        source: cube_proto::event::ChangeSource::default(),
+        preset: None,
+    });
+    assert!(
+        wait_for_param(
+            &mut backend,
+            |(k, v)| k == "palette"
+                && *v == cube_proto::ParamValue::Enum("ClassicGreen".to_owned()),
+            Duration::from_secs(2),
+        ),
+        "param.changed must surface as a (key, value) change"
+    );
+}
+
+/// A `params.changed` batch (a `set-many` / `preset.load`) surfaces one entry
+/// per key.
+#[test]
+fn params_changed_event_surfaces_every_key() {
+    let mock = Mock::start(MockConfig::default());
+    let mut backend = mock.backend().unwrap();
+    let mut values = std::collections::BTreeMap::new();
+    values.insert("speed".to_owned(), cube_proto::ParamValue::Float(2.0));
+    values.insert(
+        "palette".to_owned(),
+        cube_proto::ParamValue::Enum("ClassicGreen".to_owned()),
+    );
+    mock.emit(WireEvent::ParamsChanged {
+        app: "picture".to_owned(),
+        seq: 2,
+        values,
+        source: cube_proto::event::ChangeSource::default(),
+        preset: None,
+    });
+    // Both keys arrive in a single batch, so one `poll_param_changes` drains
+    // them together — accumulate across polls rather than draining twice.
+    let mut seen: Vec<String> = Vec::new();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(2)
+        && !(seen.iter().any(|k| k == "speed") && seen.iter().any(|k| k == "palette"))
+    {
+        seen.extend(backend.poll_param_changes().into_iter().map(|(k, _)| k));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(seen.iter().any(|k| k == "speed"), "speed missing: {seen:?}");
+    assert!(seen.iter().any(|k| k == "palette"), "palette missing: {seen:?}");
+}
+
+/// The startup `get-all` seed (cubed's authoritative snapshot) is delivered
+/// through the same channel, so the first `poll_param_changes` carries it — the
+/// app renders its first frame with cubed's values, not stale local defaults.
+#[test]
+fn get_all_seed_is_surfaced_on_connect() {
+    let mock = Mock::start(MockConfig {
+        param_seed: vec![(
+            "palette".to_owned(),
+            cube_proto::ParamValue::Enum("ClassicGreen".to_owned()),
+        )],
+        ..MockConfig::default()
+    });
+    let mut backend = mock.backend().unwrap();
+    assert!(
+        wait_for_param(
+            &mut backend,
+            |(k, v)| k == "palette"
+                && *v == cube_proto::ParamValue::Enum("ClassicGreen".to_owned()),
+            Duration::from_secs(2),
+        ),
+        "the get-all seed must be delivered as a param change on connect"
+    );
 }
