@@ -490,6 +490,25 @@ impl<P: Params> Frame<'_, P> {
     }
 }
 
+/// Apply parameter changes cubed pushed for this app (the local backend's
+/// `get-all` seed and the live `param.changed` / `params.changed` fan-out) to
+/// the app's [`ParamStore`], publishing a new snapshot per accepted write.
+///
+/// The store re-validates and clamps every write (SDS §5.4), so a value cubed
+/// accepted but this build's schema rejects — an unknown key after a schema
+/// bump, a type/enum mismatch — is dropped with a warning rather than
+/// propagated: one stale key must not wedge the whole update.
+fn apply_param_changes<P: Params>(
+    store: &ParamStore<P>,
+    changes: Vec<(String, cube_proto::ParamValue)>,
+) {
+    for (key, value) in changes {
+        if let Err(e) = store.set(&key, value) {
+            tracing::warn!(key = %key, error = %e, "dropping parameter change cubed pushed");
+        }
+    }
+}
+
 /// The frame period for a target `fps` (clamped to a sane minimum so a zero or
 /// negative fps cannot produce a zero / infinite period).
 fn frame_period(fps: f32) -> Duration {
@@ -541,6 +560,12 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
         audio: None,
     };
 
+    // Apply cubed's startup parameter seed (the local backend's `get-all`,
+    // delivered through the same channel as live changes) before `init`, so the
+    // app observes cubed's authoritative values from its very first frame rather
+    // than the schema/persisted defaults. A no-op on backends that push nothing.
+    apply_param_changes(&store, backend.poll_param_changes());
+
     // Phase 5: App::init.
     let mut app = A::init(&mut ctx)?;
 
@@ -587,7 +612,11 @@ pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> an
             players.route(player, raw);
         }
 
-        // d. Latest parameter snapshot for this frame.
+        // d. Apply any parameter changes cubed pushed since the last iteration
+        // (live `cubectl set` / companion / MIDI / preset.load), then read the
+        // latest snapshot for this frame. Draining before the snapshot means a
+        // change delivered this iteration is visible to this frame.
+        apply_param_changes(&store, backend.poll_param_changes());
         let snapshot = store.snapshot();
 
         // e. Terminate once stop is final.

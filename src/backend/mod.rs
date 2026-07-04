@@ -139,6 +139,21 @@ pub trait Backend {
     /// single-source backends (keyboard / local pad) report player `0`.
     fn poll_input(&mut self) -> Vec<(u8, crate::input::RawEvent)>;
 
+    /// Drain any parameter changes cubed has pushed to this app since the last
+    /// call, as `(key, value)` pairs in arrival order (SDS §5.4). The main loop
+    /// applies each to the app's [`crate::params::ParamStore`] so a live
+    /// `cubectl set <app> <key> <value>` (or a companion/MIDI edit, or a
+    /// `preset.load`) reaches the running animation.
+    ///
+    /// Only the local control-plane backend produces these — cubed auto-delivers
+    /// `param.changed` / `params.changed` over the app's own control connection
+    /// (its startup `get-all` seed lands through the same channel). The fallback
+    /// backend mutates the store directly through the SDK-hosted admin socket, so
+    /// it (and the remote backend) keep the default: no pushed changes.
+    fn poll_param_changes(&mut self) -> Vec<(String, cube_proto::ParamValue)> {
+        Vec::new()
+    }
+
     /// Present a rendered strip (SEQPACKET present / UDP sendto / window blit).
     fn present(&mut self, strip: &crate::render::Strip);
 
