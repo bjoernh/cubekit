@@ -41,9 +41,9 @@ workspace = true
 # standalone app repos (cubekit-spec §11.2). Keep `rev` in lockstep with the
 # core pin in the cube-system manifest.toml.
 # Hacking core + cubekit together? Add an uncommitted [patch] — see README.
-cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "2c660b78bbec9516fb44ea43059f6d228b02cbe6"}
-cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "2c660b78bbec9516fb44ea43059f6d228b02cbe6"}
-cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "2c660b78bbec9516fb44ea43059f6d228b02cbe6"}
+cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "3924d6c13a8bc3205a3798edcdef2150a3d7bcc9"}
+cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "3924d6c13a8bc3205a3798edcdef2150a3d7bcc9"}
+cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "3924d6c13a8bc3205a3798edcdef2150a3d7bcc9"}
 cubekit-macros = { path = "cubekit-macros", version = "0.1.0" }
 
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
