@@ -39,7 +39,7 @@ fn defaults_from_attributes() {
 
 #[test]
 fn schema_emits_int_scalars() {
-    let s = WideIntParams::schema("wideint");
+    let s = WideIntParams::default().schema("wideint");
 
     let big = &s.params["big_unsigned"];
     assert_eq!(big.ty, ParamType::Int);

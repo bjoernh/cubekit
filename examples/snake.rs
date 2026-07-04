@@ -14,8 +14,9 @@ use std::collections::VecDeque;
 
 use cubekit::app::{App, AppInfo, Ctx, Frame};
 use cubekit::input::Joystick;
-use cubekit::topo::{Dir, Face, FacePos, step, to_strip};
-use cubekit::topo::{STRIP_HEIGHT, STRIP_WIDTH};
+use cubekit::rng::Rng;
+use cubekit::time::StepAccumulator;
+use cubekit::topo::{Dir, FACE_SIZE, Face, FacePos, step};
 
 /// How many cells the snake grows per food pellet.
 const GROW_PER_FOOD: u32 = 3;
@@ -27,7 +28,7 @@ struct SnakeState {
     dir: Dir,
     grow: u32,
     food: FacePos,
-    rng: u32,
+    rng: Rng,
 }
 
 impl SnakeState {
@@ -40,7 +41,7 @@ impl SnakeState {
             dir: Dir::Right,
             grow: 0,
             food: head,
-            rng: 0xC0FF_EE11,
+            rng: Rng::new(0xC0FF_EE11),
         };
         s.place_food();
         s
@@ -86,19 +87,19 @@ impl SnakeState {
         true
     }
 
-    /// Next pseudo-random `u32` (a 32-bit LCG — deterministic, dependency-free).
-    fn next_rand(&mut self) -> u32 {
-        self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        self.rng
-    }
-
     /// Place a food pellet on a cell not currently occupied by the snake.
+    ///
+    /// Draws a face and a face-local `(x, y)` from the shared [`Rng`]
+    /// (SplitMix64) via its bias-light [`range`](Rng::range) helper.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "range(64) < 64 and range(6) < 6 both fit a u8"
+    )]
     fn place_food(&mut self) {
         for _ in 0..64 {
-            let r = self.next_rand();
-            let face = Face::ALL[(r >> 28) as usize % 6];
-            let x = ((r >> 8) & 0x3F) as u8;
-            let y = ((r >> 16) & 0x3F) as u8;
+            let face = Face::ALL[self.rng.range(6) as usize];
+            let x = self.rng.range(u32::from(FACE_SIZE)) as u8;
+            let y = self.rng.range(u32::from(FACE_SIZE)) as u8;
             if let Some(pos) = FacePos::new(face, x, y)
                 && !self.body.contains(&pos)
             {
@@ -112,30 +113,37 @@ impl SnakeState {
 /// The snake app: the pure state plus a frame-rate-independent step accumulator.
 struct Snake {
     state: SnakeState,
-    /// Seconds since the last cell advance.
-    since_step: f32,
+    /// Drives cell advances on a fixed cadence (cells per second) independent of
+    /// the render frame rate — the shared [`StepAccumulator`] helper.
+    stepper: StepAccumulator,
 }
 
 impl App for Snake {
     type Params = SnakeParams;
 
     fn init(_ctx: &mut Ctx<SnakeParams>) -> anyhow::Result<Self> {
-        Ok(Self { state: SnakeState::new(), since_step: 0.0 })
+        // Start at the param default; the frame loop retunes the rate each frame.
+        Ok(Self { state: SnakeState::new(), stepper: StepAccumulator::new(6.0) })
     }
 
     fn frame(&mut self, f: &mut Frame<SnakeParams>) {
         let speed = f.params().speed.max(1.0);
         steer(&mut self.state, f.input());
 
-        // Advance on a fixed cadence derived from `speed` (cells per second).
-        self.since_step += f.dt().as_secs_f32();
-        let period = 1.0 / speed;
-        while self.since_step >= period {
-            self.since_step -= period;
-            if !self.state.advance() {
-                self.state = SnakeState::new(); // game over → restart
-                break;
+        // Advance on a fixed cadence derived from `speed` (cells per second). The
+        // accumulator caps catch-up at MAX_CATCHUP_STEPS steps per frame, so a
+        // stall never fast-forwards the snake across dozens of cells at once.
+        self.stepper.set_hz(speed);
+        let dt = f.dt();
+        let state = &mut self.state;
+        let mut dead = false;
+        self.stepper.drain(dt, || {
+            if !dead && !state.advance() {
+                dead = true; // game over → restart after draining
             }
+        });
+        if dead {
+            *state = SnakeState::new();
         }
 
         draw(&self.state, f);
@@ -156,24 +164,15 @@ fn steer(state: &mut SnakeState, input: &Joystick) {
     }
 }
 
-/// Draw the food and the snake onto the strip.
+/// Draw the food and the snake onto the strip via [`Strip::put`], which maps a
+/// [`FacePos`] onto the unwrapped strip and ignores out-of-range writes.
 fn draw<P: cubekit::params::Params>(state: &SnakeState, f: &mut Frame<P>) {
-    f.strip().clear_color(Rgb565::BLACK);
-    put(f, state.food, Rgb565::RED);
+    let strip = f.strip();
+    strip.clear_color(Rgb565::BLACK);
+    strip.put(state.food, Rgb565::RED);
     for (i, &seg) in state.body.iter().enumerate() {
         let color = if i == 0 { Rgb565::WHITE } else { Rgb565::GREEN };
-        put(f, seg, color);
-    }
-}
-
-/// Set the strip pixel under a face position.
-fn put<P: cubekit::params::Params>(f: &mut Frame<P>, pos: FacePos, color: Rgb565) {
-    let p = to_strip(pos);
-    let (Ok(x), Ok(y)) = (u32::try_from(p.x), u32::try_from(p.y)) else {
-        return;
-    };
-    if x < STRIP_WIDTH && y < STRIP_HEIGHT {
-        f.strip().pixels_mut()[(y * STRIP_WIDTH + x) as usize] = color;
+        strip.put(seg, color);
     }
 }
 

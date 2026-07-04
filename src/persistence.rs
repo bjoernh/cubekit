@@ -42,6 +42,68 @@ pub fn xdg_presets_dir(app: &str) -> PathBuf {
     xdg_config_path(app).with_file_name("presets")
 }
 
+/// The per-app XDG **data directory** for `app`:
+/// `$XDG_DATA_HOME/cubekit/<app>/` (falling back to `~/.local/share`, then `.`).
+///
+/// This is the directory `config.toml` and the presets dir already live in — the
+/// sibling of [`xdg_config_path`], sharing its exact env handling — and the home
+/// for general per-app blobs written with [`save_atomic`] / read with
+/// [`load_blob`] (a high score, a battery save, …). (cubekit#10)
+#[must_use]
+pub fn xdg_data_dir(app: &str) -> PathBuf {
+    let path = xdg_config_path(app);
+    match path.parent() {
+        Some(parent) => parent.to_path_buf(),
+        None => path,
+    }
+}
+
+/// Load a named blob from the app's [`xdg_data_dir`]: read
+/// `$XDG_DATA_HOME/cubekit/<app>/<name>` and return its bytes.
+///
+/// Returns `None` when the file is absent or unreadable — a best-effort read that
+/// never fails a launch — and `Some(bytes)` for a present file (including an empty
+/// one, which reads back as `Some(vec![])`). (cubekit#10)
+#[must_use]
+pub fn load_blob(app: &str, name: &str) -> Option<Vec<u8>> {
+    std::fs::read(xdg_data_dir(app).join(name)).ok()
+}
+
+/// Atomically persist `bytes` as the named blob in the app's [`xdg_data_dir`]:
+/// create the directory tree, write to a temp file in the same directory, then
+/// rename it over `$XDG_DATA_HOME/cubekit/<app>/<name>`.
+///
+/// The write-then-rename is the crash-safe pattern from cubeboy's battery save
+/// (`src/core.rs`): an interrupted write leaves the old blob intact rather than a
+/// truncated one, and no temp file is left behind on success. Replaces the naive
+/// direct `std::fs::write` in Tron3D's high-score save. (cubekit#10)
+pub fn save_atomic(app: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let dir = xdg_data_dir(app);
+    std::fs::create_dir_all(&dir)?;
+    write_then_rename(&dir.join(format!("{name}.tmp")), &dir.join(name), bytes)
+}
+
+/// Crash-safely publish `bytes` at `target`: write them to `tmp` (which must sit
+/// in the same directory as `target`, so the rename is atomic), flush and `fsync`
+/// the temp file, then rename it over `target`. An interrupted write leaves the
+/// previous `target` intact rather than a truncated one, and no temp file is left
+/// behind once the rename succeeds. The caller is responsible for ensuring the
+/// target directory already exists.
+///
+/// This is the shared write-then-rename core of [`save_atomic`] and
+/// [`save_params`]. (cubekit#10)
+fn write_then_rename(tmp: &Path, target: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+
+    {
+        let mut file = std::fs::File::create(tmp)?;
+        file.write_all(bytes)?;
+        file.flush()?;
+        file.sync_all()?;
+    }
+    std::fs::rename(tmp, target)
+}
+
 /// Convert a [`ParamValue`] to its TOML-native representation for `config.toml`.
 fn param_value_to_toml(value: &ParamValue) -> toml::Value {
     match value {
@@ -118,7 +180,21 @@ fn table_f32(table: &toml::map::Map<String, toml::Value>, field: &str) -> Option
 /// unparseable key. A missing file yields `P::default()`.
 #[must_use]
 pub fn load_params<P: Params>(path: &Path) -> P {
-    let mut params = P::default();
+    load_params_onto(path, P::default())
+}
+
+/// Overlay the persisted `config.toml` at `path` onto a caller-provided `base`,
+/// returning `base` with each key present in the file applied over it (cubekit#10).
+///
+/// This is [`load_params`] with the starting point made explicit: `base` is the
+/// seed, and any key the file carries overrides it while keys the file omits keep
+/// their seeded value. [`load_params`] delegates here with `P::default()`; the
+/// seeded runtime entry ([`crate::app::run_with_backend_seeded`]) delegates with a
+/// caller value so a runtime-declared [`crate::params::DynParams`] — whose
+/// `Default` is empty — can supply a real schema as the receiver of `schema()`.
+#[must_use]
+pub fn load_params_onto<P: Params>(path: &Path, base: P) -> P {
+    let mut params = base;
 
     let Ok(raw) = std::fs::read_to_string(path) else {
         return params;
@@ -127,7 +203,10 @@ pub fn load_params<P: Params>(path: &Path) -> P {
         return params;
     };
 
-    let schema = P::schema("");
+    // `schema()` is an instance method now (cubekit#10); the `base` we were handed
+    // serves as the receiver — crucial for `DynParams`, whose schema is carried as
+    // instance data rather than baked into the type.
+    let schema = params.schema("");
     for (key, raw_value) in &table {
         let Some(def) = schema.params.get(key) else {
             continue;
@@ -159,16 +238,7 @@ pub fn save_params<P: Params>(path: &Path, params: &P) -> io::Result<()> {
     let contents = toml::to_string_pretty(&table)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-    let tmp_path = path.with_extension("toml.tmp");
-    {
-        use std::io::Write as _;
-
-        let mut tmp = std::fs::File::create(&tmp_path)?;
-        tmp.write_all(contents.as_bytes())?;
-        tmp.flush()?;
-        tmp.sync_all()?;
-    }
-    std::fs::rename(&tmp_path, path)?;
+    write_then_rename(&path.with_extension("toml.tmp"), path, contents.as_bytes())?;
 
     fs4::fs_std::FileExt::unlock(&lock_file)?;
     Ok(())

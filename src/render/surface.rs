@@ -23,6 +23,40 @@ use crate::topo::{Face, FacePos, Rotation, FACE_SIZE, STRIP_WIDTH};
 
 use super::Strip;
 
+/// Face-position drawing helpers on the full strip (cubekit#10). These fold the
+/// two idioms every ported app re-derived: writing a single face pixel by
+/// `FacePos` (the snake example's `put()`) and finding a face's base offset in
+/// the flat buffer (Breathe's `face_bases()`).
+impl Strip {
+    /// Set the strip pixel under a face position. Out-of-bounds writes are
+    /// silently ignored, matching the `put()` in the snake example — a
+    /// [`FacePos`] is always in range, so this is total by construction.
+    pub fn put(&mut self, pos: FacePos, color: Rgb565) {
+        let p = crate::topo::to_strip(pos);
+        if let (Ok(px), Ok(py)) = (u32::try_from(p.x), u32::try_from(p.y)) {
+            let idx = (py * STRIP_WIDTH + px) as usize;
+            if let Some(slot) = self.pixels_mut().get_mut(idx) {
+                *slot = color;
+            }
+        }
+    }
+
+    /// The flat pixel-buffer index (`y * STRIP_WIDTH + x`) of `face`'s local
+    /// `(0, 0)` — the base offset for shader-style loops over
+    /// [`pixels_mut`](Strip::pixels_mut). Equivalent to Breathe's `face_bases()`.
+    #[must_use]
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "a face-local (0,0) always maps to a non-negative strip coordinate"
+    )]
+    pub fn face_base(&self, face: Face) -> usize {
+        let p = crate::topo::to_strip(
+            FacePos::new(face, 0, 0).expect("(0,0) is a valid face position"),
+        );
+        p.y as usize * STRIP_WIDTH as usize + p.x as usize
+    }
+}
+
 /// Pack 8-bit channels into a surface pixel (`0x00RRGGBB`).
 #[must_use]
 pub const fn pack_rgb(r: u8, g: u8, b: u8) -> u32 {
@@ -396,6 +430,54 @@ mod tests {
         for b5 in 0u32..32 {
             let b8 = (b5 << 3) | (b5 >> 2);
             assert_eq!(u32::from(rgb888_to_565(0, 0, b8).b()), b5, "b5={b5}");
+        }
+    }
+
+    #[test]
+    fn put_writes_the_pixel_under_a_face_position() {
+        use embedded_graphics::prelude::RgbColor;
+        let mut s = Strip::new();
+        let pos = FacePos::new(Face::Front, 5, 7).expect("in range");
+        s.put(pos, Rgb565::new(31, 0, 0));
+        // Front is strip band 1, so local (5,7) lands at strip (64+5, 7).
+        let p = crate::topo::to_strip(pos);
+        assert_eq!(p.x, 69);
+        assert_eq!(p.y, 7);
+        assert_eq!(s.get(69, 7), Rgb565::new(31, 0, 0));
+        // Only that pixel changed.
+        assert_eq!(s.get(70, 7), Rgb565::BLACK);
+        assert_eq!(s.get(69, 8), Rgb565::BLACK);
+    }
+
+    #[test]
+    fn put_lands_on_the_right_band_per_face() {
+        let mut s = Strip::new();
+        // Left is band 0 -> local (0,0) is strip (0,0).
+        s.put(FacePos::new(Face::Left, 0, 0).unwrap(), Rgb565::new(0, 63, 0));
+        assert_eq!(s.get(0, 0), Rgb565::new(0, 63, 0));
+        // Bottom is band 5 -> local (63,63) is strip (5*64+63, 63) = (383,63).
+        s.put(FacePos::new(Face::Bottom, 63, 63).unwrap(), Rgb565::new(0, 0, 31));
+        assert_eq!(s.get(383, 63), Rgb565::new(0, 0, 31));
+    }
+
+    #[test]
+    fn face_base_pins_every_band() {
+        let s = Strip::new();
+        assert_eq!(s.face_base(Face::Left), 0);
+        assert_eq!(s.face_base(Face::Front), 64);
+        assert_eq!(s.face_base(Face::Right), 128);
+        assert_eq!(s.face_base(Face::Back), 192);
+        assert_eq!(s.face_base(Face::Top), 256);
+        assert_eq!(s.face_base(Face::Bottom), 320);
+    }
+
+    #[test]
+    fn face_base_matches_to_strip_of_local_origin() {
+        let s = Strip::new();
+        for face in Face::ALL {
+            let p = crate::topo::to_strip(FacePos::new(face, 0, 0).unwrap());
+            let want = p.y as usize * STRIP_WIDTH as usize + p.x as usize;
+            assert_eq!(s.face_base(face), want, "face {face:?}");
         }
     }
 

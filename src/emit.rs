@@ -57,7 +57,9 @@ fn manifest_category(category: Category) -> ManifestCategory {
 /// `cube_config::load_schema`.
 #[must_use]
 pub fn emit_schema<P: Params>(app: &str) -> String {
-    cube_config::schema_to_toml(&P::schema(app))
+    // `schema()` is now an instance method (cubekit#10). The derived schema is
+    // instance-independent, so a throwaway `P::default()` is enough to render it.
+    cube_config::schema_to_toml(&P::default().schema(app))
 }
 
 /// Emit `manifest.toml` from `info` (cubekit fills `[requires] cubekit` with its

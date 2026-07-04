@@ -60,14 +60,14 @@ fn default_comes_from_param_attributes() {
     assert_eq!(p.palette, Palette::Fire);
     assert!(p.wrap);
     assert_eq!(p.build, "dev");
-    assert_eq!(SandParams::SCHEMA_VERSION, 2);
+    assert_eq!(p.schema_version(), 2);
 }
 
 // ── Schema emission as cube_config::Schema ───────────────────────────────────
 
 #[test]
 fn schema_matches_declarations() {
-    let s = SandParams::schema("sand");
+    let s = SandParams::default().schema("sand");
     assert_eq!(s.app, "sand");
     assert_eq!(s.schema_version, 2);
 

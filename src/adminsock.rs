@@ -218,7 +218,11 @@ async fn dispatch<P: Params>(
         Request::Hello { .. } => ok_response(id, None),
 
         Request::Describe { app, .. } => {
-            let schema_json = describe_json::<P>(&app);
+            // `schema()` is an instance method now (cubekit#10); render it from the
+            // live snapshot's params (schema is value-independent for derived sets,
+            // but a runtime-declared set needs a real instance).
+            let snap = shared.store.snapshot();
+            let schema_json = describe_json(&snap.params, &app);
             ok_response(id, Some(schema_json))
         }
 
@@ -313,7 +317,9 @@ async fn dispatch_preset<P: Params>(
 
         Request::PresetSave { app, name, .. } => {
             let preset = build_preset_file::<P>(&app, &name, &shared.store);
-            let schema = P::schema(&app);
+            // `schema()` is an instance method now (cubekit#10); take it from the
+            // live snapshot's params.
+            let schema = shared.store.snapshot().params.schema(&app);
             let store = shared.presets.lock().await;
             // `PresetStore::save` writes the temp file directly into the per-app
             // presets dir but only `create_dir_all`s the app dir itself, so make
@@ -383,7 +389,7 @@ fn build_preset_file<P: Params>(
     PresetFile {
         meta: PresetMeta {
             app: app.to_owned(),
-            schema_version: P::SCHEMA_VERSION,
+            schema_version: snap.params.schema_version(),
             preset_name: name.to_owned(),
             author: None,
             description: None,
@@ -425,8 +431,8 @@ fn broadcast_changed_many<P: Params>(
 
 /// Serialize the schema for `describe` into a JSON value. `cube_config::Schema`
 /// is not `Serialize`, so build the value by hand from the `ParamDef`s.
-fn describe_json<P: Params>(app: &str) -> serde_json::Value {
-    let schema = P::schema(app);
+fn describe_json<P: Params>(params: &P, app: &str) -> serde_json::Value {
+    let schema = params.schema(app);
     let mut params = serde_json::Map::new();
     for (key, def) in &schema.params {
         let mut entry = serde_json::Map::new();

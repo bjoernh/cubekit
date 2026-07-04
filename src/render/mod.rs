@@ -10,11 +10,13 @@
 pub mod color;
 pub mod space;
 pub mod surface;
+pub mod text;
 pub mod toast;
 
-pub use color::{hsv, lerp, Palette};
+pub use color::{dither_at, hsv, lerp, scale, Palette};
 pub use space::{line_3d, set_pixel_3d, splat_3d, splat_weights, Particle, Particles};
 pub use surface::{pack_rgb, ExternalSurface, Filter, Rect, Viewport};
+pub use text::Font;
 pub use toast::{Priority, Toast, ToastQueue, ToastStyle};
 
 use embedded_graphics::geometry::{OriginDimensions, Point, Size};

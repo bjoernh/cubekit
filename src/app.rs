@@ -524,11 +524,33 @@ fn frame_period(fps: f32) -> Duration {
 /// [`Joystick`], then (while running and a frame is due) render a [`Frame`],
 /// composite toasts, and present. It terminates when the run state reaches
 /// `stopped`, tears the runtime down within a bounded budget, and returns.
-pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, mut backend: B) -> anyhow::Result<()> {
-    // Phase 2–3 (startup): parameter bring-up from schema defaults ⊕ persisted
-    // config. Persistence *writer* wiring is optional in Phase 9.
+pub fn run_with_backend<A: App, B: Backend>(info: AppInfo, backend: B) -> anyhow::Result<()> {
+    // The default bring-up seed is `A::Params::default()`; the seeded entry owns
+    // the loop so the two share one code path (cubekit#10).
+    run_with_backend_seeded::<A, B>(info, backend, A::Params::default())
+}
+
+/// Like [`run_with_backend`], but seed the [`ParamStore`] from a caller-provided
+/// `initial` value instead of `A::Params::default()` (cubekit#10).
+///
+/// [`run_with_backend`] delegates here with `A::Params::default()`. The point of
+/// the seeded entry is a runtime-declared parameter set: a binding builds a
+/// [`crate::params::DynParams`] with a real schema and passes it as `initial`,
+/// because `Default for DynParams` is empty and useless. Persisted config still
+/// overlays the seed exactly as in the default flow — the seed is the base, and
+/// any key present in the on-disk `config.toml` overrides it, while keys the file
+/// omits keep their seeded value.
+pub fn run_with_backend_seeded<A: App, B: Backend>(
+    info: AppInfo,
+    mut backend: B,
+    initial: A::Params,
+) -> anyhow::Result<()> {
+    // Phase 2–3 (startup): parameter bring-up from the caller-provided seed ⊕
+    // persisted config. `load_params_onto` overlays `config.toml` per key onto the
+    // seed (the seed is the base; the file overrides keys it names, and keys it
+    // omits keep their seeded value), so a `DynParams` seed keeps its live schema.
     let config_path = persistence::xdg_config_path(info.name);
-    let initial = persistence::load_params::<A::Params>(&config_path);
+    let initial = persistence::load_params_onto::<A::Params>(&config_path, initial);
     let store = Arc::new(ParamStore::new(initial));
 
     let runtime = Runtime::new()?;

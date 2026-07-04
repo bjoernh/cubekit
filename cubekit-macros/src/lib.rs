@@ -582,9 +582,11 @@ fn gen_params(name: &Ident, schema_version: u32, fields: &[FieldInfo]) -> TokenS
 
     quote! {
         impl ::cubekit::params::Params for #name {
-            const SCHEMA_VERSION: u32 = #schema_version;
+            fn schema_version(&self) -> u32 {
+                #schema_version
+            }
 
-            fn schema(app: &str) -> ::cubekit::__private::cube_config::Schema {
+            fn schema(&self, app: &str) -> ::cubekit::__private::cube_config::Schema {
                 let mut params: ::cubekit::__private::IndexMap<String, ::cubekit::__private::cube_config::ParamDef> =
                     ::cubekit::__private::IndexMap::new();
                 #( #param_defs )*
@@ -596,8 +598,8 @@ fn gen_params(name: &Ident, schema_version: u32, fields: &[FieldInfo]) -> TokenS
                 }
             }
 
-            fn keys() -> &'static [&'static str] {
-                &[ #( #keys_lit ),* ]
+            fn keys(&self) -> ::std::vec::Vec<&str> {
+                ::std::vec![ #( #keys_lit ),* ]
             }
 
             fn get(&self, key: &str) -> ::core::option::Option<::cubekit::__private::cube_proto::ParamValue> {
@@ -607,7 +609,7 @@ fn gen_params(name: &Ident, schema_version: u32, fields: &[FieldInfo]) -> TokenS
                 }
             }
 
-            fn all(&self) -> ::std::vec::Vec<(&'static str, ::cubekit::__private::cube_proto::ParamValue)> {
+            fn all(&self) -> ::std::vec::Vec<(&str, ::cubekit::__private::cube_proto::ParamValue)> {
                 ::std::vec![ #( #all_entries ),* ]
             }
 

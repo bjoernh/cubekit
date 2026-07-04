@@ -18,6 +18,7 @@ use glam::Vec3;
 use cubekit::app::{App, AppInfo, Ctx, Frame};
 use cubekit::render::color::hsv;
 use cubekit::render::space::Particle;
+use cubekit::rng::Rng;
 
 /// Half-extent of the cube in world units (a face plane sits at `±EXTENT`).
 const EXTENT: f32 = cubekit::topo::FACE_SIZE as f32 / 2.0;
@@ -45,27 +46,16 @@ struct SandParams {
 /// integrate-only; sand needs per-grain wall constraints, so we keep our own).
 struct Sand {
     grains: Vec<Particle>,
-    /// A tiny LCG so spawn jitter is deterministic and dependency-free.
-    rng: u32,
-}
-
-impl Sand {
-    /// Next pseudo-random float in `-1.0..=1.0` (a classic 32-bit LCG).
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "LCG bits scaled to a unit float; precision loss is irrelevant to jitter"
-    )]
-    fn jitter(&mut self) -> f32 {
-        self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (self.rng >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0
-    }
+    /// The shared [`Rng`] (SplitMix64) so spawn jitter is deterministic and
+    /// dependency-free; [`Rng::jitter`] returns a symmetric `[-1.0, 1.0)` draw.
+    rng: Rng,
 }
 
 impl App for Sand {
     type Params = SandParams;
 
     fn init(_ctx: &mut Ctx<SandParams>) -> anyhow::Result<Self> {
-        Ok(Self { grains: Vec::with_capacity(MAX_GRAINS), rng: 0x1234_5678 })
+        Ok(Self { grains: Vec::with_capacity(MAX_GRAINS), rng: Rng::new(0x1234_5678) })
     }
 
     fn frame(&mut self, f: &mut Frame<SandParams>) {
@@ -86,7 +76,7 @@ impl App for Sand {
             if self.grains.len() >= MAX_GRAINS {
                 break;
             }
-            let (jx, jy) = (self.jitter(), self.jitter());
+            let (jx, jy) = (self.rng.jitter(), self.rng.jitter());
             // A small tangent basis around `up` for lateral spread.
             let tangent = up.cross(Vec3::X).normalize_or(Vec3::Y);
             let bitangent = up.cross(tangent).normalize_or(Vec3::Z);
