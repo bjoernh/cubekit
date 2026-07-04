@@ -77,6 +77,26 @@ pub fn emit_manifest(info: &AppInfo) -> String {
             version,
             category: manifest_category(info.category),
             icon: None,
+            // App catalog metadata (SDS v7.1 §A1). Each is emitted only when the
+            // app declares it; `manifest_to_toml` omits `None` fields.
+            accent: info.accent,
+            description: info.description.map(str::to_owned),
+            preview: info.preview.map(str::to_owned),
+            // The loader (`cube_config::load_manifest`) rejects players with
+            // `min < 1` or `min > max` (SDS v7.1 §A1). Uphold that invariant by
+            // construction so `load_manifest(emit_manifest(info))` never fails on
+            // players bounds: surface author mistakes loudly in dev/test via a
+            // `debug_assert!`, then normalize deterministically for release (the
+            // emitter must never panic — cf. the version fallback above).
+            players: info.players.map(|(min, max)| {
+                debug_assert!(
+                    min >= 1 && min <= max,
+                    "AppInfo.players bounds invalid: min={min} max={max}; require 1 <= min <= max"
+                );
+                let min = min.max(1);
+                let max = max.max(min);
+                cube_config::Players { min, max }
+            }),
         },
         requires: Some(RequiresSection {
             libcube: None,

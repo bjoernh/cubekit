@@ -2,6 +2,7 @@
 //! verified by round-tripping through the `cube-config` loaders (the
 //! "agree by construction" promise), plus a golden for the network drop-in.
 
+use cube_config::Accent;
 use cubekit::app::{AppInfo, Category, Input, Requires, Sensor};
 use cubekit::emit::{emit_manifest, emit_network_dropin, emit_schema};
 
@@ -37,6 +38,45 @@ fn net_app() -> AppInfo {
     }
 }
 
+/// An app that declares the SDS v7.1 §A1 catalog metadata (accent, description,
+/// preview, players).
+fn catalog_app() -> AppInfo {
+    AppInfo {
+        name: "snake",
+        display_name: "Snake",
+        version: "2.0.0",
+        category: Category::Game,
+        accent: Some(Accent::Green),
+        description: Some("Classic snake, six faces"),
+        preview: Some("preview.gif"),
+        players: Some((1, 2)),
+        ..AppInfo::defaults()
+    }
+}
+
+/// An app declaring `players` with the given bounds (F2 emitter-loader invariant).
+fn players_app(players: (u32, u32)) -> AppInfo {
+    AppInfo {
+        name: "players-app",
+        display_name: "Players App",
+        version: "2.0.0",
+        category: Category::Game,
+        players: Some(players),
+        ..AppInfo::defaults()
+    }
+}
+
+/// Emit a manifest and load it back through `cube_config`, returning the parsed
+/// `(min, max)` players tuple (the loader would reject invalid bounds).
+fn roundtrip_players(info: &AppInfo) -> Option<(u32, u32)> {
+    let toml = emit_manifest(info);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manifest.toml");
+    std::fs::write(&path, &toml).unwrap();
+    let m = cube_config::load_manifest(&path).expect("emitted manifest must load");
+    m.app.players.map(|p| (p.min, p.max))
+}
+
 #[test]
 fn manifest_roundtrips_through_cube_config() {
     let toml = emit_manifest(&net_app());
@@ -54,6 +94,81 @@ fn manifest_roundtrips_through_cube_config() {
     assert!(req.inputs.iter().any(|i| i == "joystick"));
     assert!(req.sensors.iter().any(|s| s == "imu"));
     assert!(m.power.expect("power section").idle_blank, "idle_blank preserved");
+}
+
+#[test]
+fn catalog_metadata_renders_and_roundtrips() {
+    let toml = emit_manifest(&catalog_app());
+
+    // The four §A1 fields render in the emitted TOML.
+    assert!(toml.contains("accent = \"green\""), "accent token emitted: {toml}");
+    assert!(
+        toml.contains("description = \"Classic snake, six faces\""),
+        "description emitted: {toml}"
+    );
+    assert!(toml.contains("preview = \"preview.gif\""), "preview emitted: {toml}");
+    // `players` emits as an inline table (not an `[app.players]` sub-section).
+    assert!(
+        toml.contains("players = {") && toml.contains("min = 1") && toml.contains("max = 2"),
+        "players inline table emitted: {toml}"
+    );
+    assert!(!toml.contains("[app.players]"), "players not a sub-section: {toml}");
+
+    // And they round-trip through the cube-config loader.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manifest.toml");
+    std::fs::write(&path, &toml).unwrap();
+    let m = cube_config::load_manifest(&path).expect("emitted manifest must parse");
+    assert_eq!(m.app.accent, Some(Accent::Green));
+    assert_eq!(m.app.description.as_deref(), Some("Classic snake, six faces"));
+    assert_eq!(m.app.preview.as_deref(), Some("preview.gif"));
+    assert_eq!(m.app.players.map(|p| (p.min, p.max)), Some((1, 2)));
+}
+
+#[test]
+fn valid_players_bounds_roundtrip() {
+    // (a) A valid `players: Some((1, 4))` round-trips through `load_manifest`.
+    assert_eq!(roundtrip_players(&players_app((1, 4))), Some((1, 4)));
+}
+
+// (b) Invalid `AppInfo.players` bounds must never yield a manifest the loader
+// rejects. The emitter's `debug_assert!` surfaces the author mistake loudly in
+// dev/test builds, then normalizes so release output always loads.
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "AppInfo.players bounds invalid")]
+fn invalid_players_min_zero_debug_asserts() {
+    // `min < 1` trips the debug_assert in dev/test builds.
+    let _ = emit_manifest(&players_app((0, 4)));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "AppInfo.players bounds invalid")]
+fn invalid_players_min_gt_max_debug_asserts() {
+    // `min > max` trips the debug_assert in dev/test builds.
+    let _ = emit_manifest(&players_app((2, 1)));
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn invalid_players_bounds_normalized_to_loadable() {
+    // In release (no debug_assert) the emitter normalizes deterministically so
+    // `load_manifest(emit_manifest(info))` still accepts the manifest:
+    //   (0, 4) -> (1, 4)   and   (2, 1) -> (2, 2)
+    assert_eq!(roundtrip_players(&players_app((0, 4))), Some((1, 4)));
+    assert_eq!(roundtrip_players(&players_app((2, 1))), Some((2, 2)));
+}
+
+#[test]
+fn catalog_metadata_omitted_when_unset() {
+    // A plain app declaring none of the four fields emits none of the keys.
+    let toml = emit_manifest(&net_app());
+    assert!(!toml.contains("accent"), "no accent key when unset: {toml}");
+    assert!(!toml.contains("description"), "no description key when unset: {toml}");
+    assert!(!toml.contains("preview"), "no preview key when unset: {toml}");
+    assert!(!toml.contains("players"), "no players key when unset: {toml}");
 }
 
 #[test]
