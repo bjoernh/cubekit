@@ -784,26 +784,38 @@ async fn setup(
         memfds.push(fd);
     }
 
-    // Seed the app's ParamStore from cubed's authoritative values (SDS §5.4;
-    // libcube's `fetchInitialParams` does the same). cubed owns the persisted
-    // parameter store and validated any `set` issued while this app was stopped;
-    // `get-all` pulls that current snapshot so the first frame renders with the
-    // right values, and the subsequent `param.changed` fan-out keeps it live.
-    // Best-effort: a daemon that does not answer `get-all` must not sink the
-    // whole connection, so a failure here is logged and the app falls back to
-    // its schema/persisted defaults.
-    match seed_params_via_get_all(&conn, name).await {
-        Ok(seed) => {
+    seed_params(&conn, name, param_tx).await;
+
+    Ok((conn, memfds))
+}
+
+/// Seed the app's ParamStore from cubed's authoritative values (SDS §5.4;
+/// libcube's `fetchInitialParams` does the same). cubed owns the persisted
+/// parameter store and validated any `set` issued while this app was stopped;
+/// `get-all` pulls that current snapshot so the first frame renders with the
+/// right values, and the subsequent `param.changed` fan-out keeps it live.
+///
+/// Best-effort and bounded by [`REQUEST_TIMEOUT`] (as every other correlated
+/// request here): a daemon — real or, in tests, an intentionally minimal mock —
+/// that never answers `get-all` must not hang [`setup`] forever; a failure or
+/// timeout is logged and the app falls back to its schema/persisted defaults.
+async fn seed_params(conn: &UnixSeqpacket, name: &str, param_tx: &mpsc::Sender<(String, ParamValue)>) {
+    match tokio::time::timeout(REQUEST_TIMEOUT, seed_params_via_get_all(conn, name)).await {
+        Ok(Ok(seed)) => {
             for (key, value) in seed {
                 let _ = param_tx.send((key, value));
             }
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             tracing::warn!(error = %e, "get-all param seed failed; using local defaults");
         }
+        Err(_) => {
+            tracing::warn!(
+                timeout = ?REQUEST_TIMEOUT,
+                "get-all param seed timed out; using local defaults"
+            );
+        }
     }
-
-    Ok((conn, memfds))
 }
 
 /// Issue `get-all` for `name` and return cubed's current `(key, value)` snapshot.
