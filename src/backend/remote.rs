@@ -636,6 +636,10 @@ fn handle_admin_line(line: &str, last_send: &Instant, chans: &IoChannels) {
         WireEvent::InputDeviceState { connected, .. } => {
             let _ = chans.input_tx.send(RawEvent::Connected(connected));
         }
+        // TODO(input): still replays the held set as press events. The local
+        // backend forwards snapshots as absolute `InputMsg::Snapshot` resyncs
+        // (stuck-key recovery, no fabricated press edges); the remote merger
+        // predates that path and only serves the single-pad dev flow.
         WireEvent::InputSnapshot { keys, abs, .. } => {
             for (code, value) in &keys {
                 for raw in map_input("key", code, *value) {

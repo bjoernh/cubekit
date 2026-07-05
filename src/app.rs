@@ -630,8 +630,13 @@ pub fn run_with_backend_seeded<A: App, B: Backend>(
         // joysticks, routed by the originating player slot (cube-gamepad
         // §"Multiplayer").
         players.begin_frame();
-        for (player, raw) in backend.poll_input() {
-            players.route(player, raw);
+        for msg in backend.poll_input_ordered() {
+            match msg {
+                crate::input::InputMsg::Event(player, raw) => players.route(player, raw),
+                crate::input::InputMsg::Snapshot(player, snapshot) => {
+                    players.apply_snapshot(player, &snapshot);
+                }
+            }
         }
 
         // d. Apply any parameter changes cubed pushed since the last iteration

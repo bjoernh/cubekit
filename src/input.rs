@@ -9,7 +9,7 @@
 //!
 //! Phase 7 skeleton: types pinned; logic is `todo!()` and filled by the green step.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A named controller button (mapped from `BTN_*`/key codes per backend).
 ///
@@ -77,6 +77,13 @@ pub struct Joystick {
     deadzone: f32,
     cur: BTreeMap<Button, bool>,
     prev: BTreeMap<Button, bool>,
+    /// Buttons that saw an up→down transition this frame. Edge queries consult
+    /// these (not only the `prev`/`cur` state diff) so a press+release that
+    /// both land inside one frame window — a fast tap between two polls —
+    /// still reads as `just_pressed` (and `just_released`).
+    pressed_edges: BTreeSet<Button>,
+    /// Buttons that saw a down→up transition this frame (see `pressed_edges`).
+    released_edges: BTreeSet<Button>,
     axes: BTreeMap<Axis, f32>,
     connected: bool,
     events: Vec<RawEvent>,
@@ -90,6 +97,8 @@ impl Joystick {
             deadzone,
             cur: BTreeMap::new(),
             prev: BTreeMap::new(),
+            pressed_edges: BTreeSet::new(),
+            released_edges: BTreeSet::new(),
             axes: BTreeMap::new(),
             connected: false,
             events: Vec::new(),
@@ -97,9 +106,12 @@ impl Joystick {
     }
 
     /// Start a new frame: snapshot the current button state as `prev` (so edges
-    /// are computed against it) and clear this frame's event buffer.
+    /// are computed against it) and clear this frame's event buffer and edge
+    /// sets.
     pub fn begin_frame(&mut self) {
         self.prev.clone_from(&self.cur);
+        self.pressed_edges.clear();
+        self.released_edges.clear();
         self.events.clear();
     }
 
@@ -107,6 +119,12 @@ impl Joystick {
     pub fn handle(&mut self, event: RawEvent) {
         match event {
             RawEvent::Button(button, pressed) => {
+                let was = self.cur.get(&button).copied().unwrap_or(false);
+                if pressed && !was {
+                    self.pressed_edges.insert(button);
+                } else if !pressed && was {
+                    self.released_edges.insert(button);
+                }
                 self.cur.insert(button, pressed);
             }
             RawEvent::Axis(axis, value) => {
@@ -122,6 +140,13 @@ impl Joystick {
     /// Resync to an absolute `input.snapshot`: held buttons become exactly
     /// `held`, axes become `axes`; previously-held buttons not in `held` read as
     /// `just_released` this frame.
+    ///
+    /// A snapshot re-states standing state from before a seam (focus gain,
+    /// `input.dropped` recovery), so a button it lists does **not** read as
+    /// `just_pressed` — it was pressed some time ago, unobserved. Fabricating a
+    /// press edge here would fire spurious one-shot actions (e.g. an app
+    /// placing a bomb on its first frame because the launcher's A was still
+    /// held at launch).
     pub fn apply_snapshot(&mut self, held: &[Button], axes: &[(Axis, f32)]) {
         // Every previously-known button starts `false`, then the held set is
         // applied on top, so buttons held before but absent from `held` end up
@@ -131,6 +156,9 @@ impl Joystick {
         }
         for &button in held {
             self.cur.insert(button, true);
+            // Standing state, not an edge: mirror into `prev` so the button
+            // does not read `just_pressed` this frame.
+            self.prev.insert(button, true);
         }
         for &(axis, value) in axes {
             self.axes.insert(axis, value);
@@ -150,16 +178,23 @@ impl Joystick {
         self.cur.get(&button).copied().unwrap_or(false)
     }
 
-    /// Whether `button` went down this frame.
+    /// Whether `button` went down this frame — true when an up→down event
+    /// arrived since `begin_frame` (even if the matching release landed in the
+    /// same frame: a sub-frame tap), or when the `prev`/`cur` state diff says
+    /// so (synthetic transitions such as [`apply_snapshot`](Self::apply_snapshot)
+    /// don't emit events).
     #[must_use]
     pub fn just_pressed(&self, button: Button) -> bool {
-        self.pressed(button) && !self.prev.get(&button).copied().unwrap_or(false)
+        self.pressed_edges.contains(&button)
+            || (self.pressed(button) && !self.prev.get(&button).copied().unwrap_or(false))
     }
 
-    /// Whether `button` went up this frame.
+    /// Whether `button` went up this frame (event edge or state diff — see
+    /// [`just_pressed`](Self::just_pressed)).
     #[must_use]
     pub fn just_released(&self, button: Button) -> bool {
-        !self.pressed(button) && self.prev.get(&button).copied().unwrap_or(false)
+        self.released_edges.contains(&button)
+            || (!self.pressed(button) && self.prev.get(&button).copied().unwrap_or(false))
     }
 
     /// The deadzoned value of `axis` in `-1.0..=1.0` (0 within the deadzone).
@@ -220,6 +255,35 @@ impl Joystick {
     }
 }
 
+/// An absolute input resync (`input.snapshot` off the wire): the buttons held
+/// and the axis values at the moment the daemon emitted it.
+///
+/// Applied through [`Players::apply_snapshot`] /
+/// [`Joystick::apply_snapshot`] — an *absolute* restatement, not a stream of
+/// events: buttons absent from `held` are released (clearing any stuck state
+/// from a dropped release), and buttons present don't fabricate press edges.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InputSnapshot {
+    /// Buttons currently held.
+    pub held: Vec<Button>,
+    /// Current axis values, normalized to `-1.0..=1.0`.
+    pub axes: Vec<(Axis, f32)>,
+}
+
+/// One item of the ordered per-player input stream a backend delivers to the
+/// main loop: an incremental event, or an absolute resync. Kept as a single
+/// ordered stream because relative order is load-bearing — a snapshot must be
+/// applied *between* the events that preceded and followed it on the wire, or
+/// a pre-snapshot press re-applied afterwards would re-create exactly the
+/// stuck state the snapshot cleared.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InputMsg {
+    /// An incremental input event for player `.0`.
+    Event(u8, RawEvent),
+    /// An absolute `input.snapshot` resync for player `.0`.
+    Snapshot(u8, InputSnapshot),
+}
+
 /// The number of player slots the runtime tracks (cube-gamepad spec:
 /// `max_players`, default 8). Sizes the per-player [`Players`] array.
 pub const MAX_PLAYERS: usize = 8;
@@ -260,6 +324,15 @@ impl Players {
     pub fn route(&mut self, player: u8, event: RawEvent) {
         if let Some(j) = self.players.get_mut(player as usize) {
             j.handle(event);
+        }
+    }
+
+    /// Resync player `player`'s joystick to an absolute [`InputSnapshot`]
+    /// (see [`Joystick::apply_snapshot`]). An out-of-range player is dropped,
+    /// mirroring [`route`](Players::route).
+    pub fn apply_snapshot(&mut self, player: u8, snapshot: &InputSnapshot) {
+        if let Some(j) = self.players.get_mut(player as usize) {
+            j.apply_snapshot(&snapshot.held, &snapshot.axes);
         }
     }
 

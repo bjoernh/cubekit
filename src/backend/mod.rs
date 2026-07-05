@@ -139,6 +139,21 @@ pub trait Backend {
     /// single-source backends (keyboard / local pad) report player `0`.
     fn poll_input(&mut self) -> Vec<(u8, crate::input::RawEvent)>;
 
+    /// Drain this iteration's input as one **ordered** stream of incremental
+    /// events and absolute `input.snapshot` resyncs, in wire arrival order.
+    /// The main loop drives this method (not [`poll_input`](Backend::poll_input)
+    /// directly), so a snapshot is applied exactly between the events that
+    /// preceded and followed it — reordering would let a pre-snapshot press
+    /// re-create the stuck state the snapshot cleared. Backends without a
+    /// snapshot source keep the default: every [`poll_input`](Backend::poll_input)
+    /// event, in order, with no snapshots.
+    fn poll_input_ordered(&mut self) -> Vec<crate::input::InputMsg> {
+        self.poll_input()
+            .into_iter()
+            .map(|(player, raw)| crate::input::InputMsg::Event(player, raw))
+            .collect()
+    }
+
     /// Drain any parameter changes cubed has pushed to this app since the last
     /// call, as `(key, value)` pairs in arrival order (SDS §5.4). The main loop
     /// applies each to the app's [`crate::params::ParamStore`] so a live

@@ -37,7 +37,7 @@ use tokio_seqpacket::UnixSeqpacket;
 use tokio_seqpacket::ancillary::AncillaryMessageWriter;
 
 use crate::backend::OverlayError;
-use crate::input::{Axis, Button, RawEvent};
+use crate::input::{Axis, Button, InputMsg, InputSnapshot, RawEvent};
 use crate::render::Strip;
 use crate::run::Event;
 use crate::topo::{STRIP_HEIGHT, STRIP_WIDTH};
@@ -175,7 +175,7 @@ pub struct LocalBackend {
     /// Buffer ids `cubed` has released and are free to reuse.
     free_rx: Receiver<u32>,
     event_rx: Receiver<Event>,
-    input_rx: Receiver<(u8, RawEvent)>,
+    input_rx: Receiver<InputMsg>,
     /// Parameter changes cubed has pushed for this app: the startup `get-all`
     /// seed, then every `param.changed` / `params.changed` fan-out over the
     /// control connection. Drained by [`poll_param_changes`](super::Backend::poll_param_changes).
@@ -223,7 +223,7 @@ impl LocalBackend {
         let (free_tx, free_rx) = mpsc::channel::<u32>();
         let (overlay_free_tx, overlay_free_rx) = mpsc::channel::<u32>();
         let (event_tx, event_rx) = mpsc::channel::<Event>();
-        let (input_tx, input_rx) = mpsc::channel::<(u8, RawEvent)>();
+        let (input_tx, input_rx) = mpsc::channel::<InputMsg>();
         let (param_tx, param_rx) = mpsc::channel::<(String, ParamValue)>();
         let (wake_tx, wake_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<anyhow::Result<()>>();
@@ -392,6 +392,18 @@ impl super::Backend for LocalBackend {
     }
 
     fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
+        // Raw-event view: snapshots are dropped. The main loop drives
+        // `poll_input_ordered`, which preserves them (and their ordering).
+        self.input_rx
+            .try_iter()
+            .filter_map(|msg| match msg {
+                InputMsg::Event(player, raw) => Some((player, raw)),
+                InputMsg::Snapshot(..) => None,
+            })
+            .collect()
+    }
+
+    fn poll_input_ordered(&mut self) -> Vec<InputMsg> {
         self.input_rx.try_iter().collect()
     }
 
@@ -642,7 +654,7 @@ fn io_main(
     free_tx: &mpsc::Sender<u32>,
     overlay_free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
-    input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    input_tx: &mpsc::Sender<InputMsg>,
     param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
     ready_tx: &mpsc::Sender<anyhow::Result<()>>,
@@ -858,7 +870,7 @@ async fn run_loop(
     free_tx: &mpsc::Sender<u32>,
     overlay_free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
-    input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    input_tx: &mpsc::Sender<InputMsg>,
     param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
 ) {
@@ -993,7 +1005,7 @@ fn route_packet(
     overlay_free_tx: &mpsc::Sender<u32>,
     overlay_layer_of: &HashMap<u32, u32>,
     event_tx: &mpsc::Sender<Event>,
-    input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    input_tx: &mpsc::Sender<InputMsg>,
     param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
 ) {
@@ -1057,20 +1069,20 @@ fn route_packet(
         }
         WireEvent::InputEvent { kind, code, value, player, .. } => {
             for raw in map_input(&kind, &code, value) {
-                let _ = input_tx.send((player, raw));
+                let _ = input_tx.send(InputMsg::Event(player, raw));
             }
         }
         // The per-player connect/disconnect events (cube-gamepad §"Wire-format
         // changes") are `RawEvent::Connected`'s wire source. `InputDeviceState`
         // is the pre-multiplayer spelling, kept for back-compat → player 0.
         WireEvent::InputPlayerConnected { player, .. } => {
-            let _ = input_tx.send((player, RawEvent::Connected(true)));
+            let _ = input_tx.send(InputMsg::Event(player, RawEvent::Connected(true)));
         }
         WireEvent::InputPlayerDisconnected { player } => {
-            let _ = input_tx.send((player, RawEvent::Connected(false)));
+            let _ = input_tx.send(InputMsg::Event(player, RawEvent::Connected(false)));
         }
         WireEvent::InputDeviceState { connected, .. } => {
-            let _ = input_tx.send((0, RawEvent::Connected(connected)));
+            let _ = input_tx.send(InputMsg::Event(0, RawEvent::Connected(connected)));
         }
         // A client overlay this app acquired is no longer composed; surface it so
         // the app stops presenting into that layer (SDS v7 §5.13, §6.1).
@@ -1091,22 +1103,47 @@ fn route_packet(
                 let _ = param_tx.send((key, value));
             }
         }
+        // An `input.snapshot` is an ABSOLUTE resync (post-`input.dropped`
+        // recovery, focus-gain seam): forward it as such, so the joystick
+        // clears any stuck button whose release was dropped and does not
+        // fabricate press edges for standing state. (Replaying the held set as
+        // press events — the old behaviour — could neither release stale keys
+        // nor avoid spurious `just_pressed` edges.)
         WireEvent::InputSnapshot { keys, abs, player, .. } => {
-            for (code, value) in &keys {
-                for raw in map_input("key", code, *value) {
-                    let _ = input_tx.send((player, raw));
-                }
-            }
-            for (code, value) in &abs {
-                for raw in map_input("abs", code, *value) {
-                    let _ = input_tx.send((player, raw));
-                }
-            }
+            let _ = input_tx.send(InputMsg::Snapshot(player, snapshot_to_input(&keys, &abs)));
         }
         _ => {} // other events are not surfaced to the app
     }
     // Every inbound packet wakes a paused loop.
     let _ = wake_tx.send(());
+}
+
+/// Convert a wire `input.snapshot` (held key names + abs axis state) into the
+/// SDK's absolute [`InputSnapshot`] resync. Held keys map through the same
+/// `button_for` table as live events; a raw hat axis folds into the held dpad
+/// buttons, and the stick axes normalize like live `abs` events.
+fn snapshot_to_input(
+    keys: &std::collections::BTreeMap<String, i32>,
+    abs: &std::collections::BTreeMap<String, i32>,
+) -> InputSnapshot {
+    let mut held: Vec<Button> = keys
+        .iter()
+        .filter(|&(_, value)| *value != 0)
+        .filter_map(|(code, _)| button_for(code))
+        .collect();
+    let mut axes = Vec::new();
+    for (code, value) in abs {
+        match code.as_str() {
+            "abs_hat0x" if *value < 0 => held.push(Button::DPadLeft),
+            "abs_hat0x" if *value > 0 => held.push(Button::DPadRight),
+            "abs_hat0y" if *value < 0 => held.push(Button::DPadUp),
+            "abs_hat0y" if *value > 0 => held.push(Button::DPadDown),
+            "abs_x" => axes.push((Axis::LeftX, normalize_axis(*value))),
+            "abs_y" => axes.push((Axis::LeftY, normalize_axis(*value))),
+            _ => {}
+        }
+    }
+    InputSnapshot { held, axes }
 }
 
 /// Map a `cubed` `input.event` (evdev wire name + value) to cubekit input
@@ -1257,7 +1294,7 @@ async fn recv_correlated_response(
     overlay_free_tx: &mpsc::Sender<u32>,
     overlay_layer_of: &HashMap<u32, u32>,
     event_tx: &mpsc::Sender<Event>,
-    input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    input_tx: &mpsc::Sender<InputMsg>,
     param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
 ) -> anyhow::Result<Response> {
@@ -1298,7 +1335,7 @@ async fn send_request(
     free_tx: &mpsc::Sender<u32>,
     overlay_free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
-    input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    input_tx: &mpsc::Sender<InputMsg>,
     param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
     overlay_layer_of: &HashMap<u32, u32>,
@@ -1333,7 +1370,7 @@ async fn register_overlay_buffers_io(
     free_tx: &mpsc::Sender<u32>,
     overlay_free_tx: &mpsc::Sender<u32>,
     event_tx: &mpsc::Sender<Event>,
-    input_tx: &mpsc::Sender<(u8, RawEvent)>,
+    input_tx: &mpsc::Sender<InputMsg>,
     param_tx: &mpsc::Sender<(String, ParamValue)>,
     wake_tx: &mpsc::Sender<()>,
 ) -> anyhow::Result<()> {
@@ -1401,8 +1438,41 @@ fn argb_to_bytes(pixels: &[u32]) -> Box<[u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{button_for, map_input};
-    use crate::input::{Button, RawEvent};
+    use super::{button_for, map_input, snapshot_to_input};
+    use crate::input::{Axis, Button, RawEvent};
+    use std::collections::BTreeMap;
+
+    /// A wire `input.snapshot` converts to an ABSOLUTE resync: held keys map
+    /// through the live-event button table, a raw hat folds into held dpad
+    /// buttons, stick axes normalize — and zero-valued keys are not held.
+    #[test]
+    fn snapshot_converts_to_absolute_resync() {
+        let keys: BTreeMap<String, i32> =
+            [("btn_a".to_owned(), 1), ("up".to_owned(), 1), ("btn_b".to_owned(), 0)]
+                .into_iter()
+                .collect();
+        let abs: BTreeMap<String, i32> =
+            [("abs_hat0x".to_owned(), -1), ("abs_x".to_owned(), 16384)]
+                .into_iter()
+                .collect();
+        let snap = snapshot_to_input(&keys, &abs);
+        assert!(snap.held.contains(&Button::A), "held key maps to its button");
+        assert!(snap.held.contains(&Button::DPadUp), "bare canonical dpad name decodes");
+        assert!(snap.held.contains(&Button::DPadLeft), "hat -1 folds to DPadLeft");
+        assert!(!snap.held.contains(&Button::B), "value 0 is not held");
+        let (axis, value) = snap.axes[0];
+        assert_eq!(axis, Axis::LeftX);
+        assert!((value - 0.5).abs() < 0.01, "abs_x normalizes like a live event");
+    }
+
+    /// An empty snapshot (nothing held) still converts — the resync that clears
+    /// stuck state after `input.dropped`.
+    #[test]
+    fn empty_snapshot_converts_to_empty_resync() {
+        let snap = snapshot_to_input(&BTreeMap::new(), &BTreeMap::new());
+        assert!(snap.held.is_empty());
+        assert!(snap.axes.is_empty());
+    }
 
     /// Regression (LEDCube/cubekit on-cube dpad decode gap): cube-input forwards
     /// the canonical dpad — including the axis→dpad fold for stick/0..255 pads

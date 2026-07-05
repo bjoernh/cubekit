@@ -184,3 +184,90 @@ fn joystick_accessor_defaults_to_player_zero() {
         "a wildly out-of-range player must also default to player 0"
     );
 }
+
+// ── sub-frame taps: edges derive from events, not state diffs ────────────────
+
+/// A press+release inside one frame window (fast tap between two polls) must
+/// still register both edges — the classic "my bomb didn't drop" bug when
+/// `just_pressed` only diffs begin-frame snapshots.
+#[test]
+fn sub_frame_tap_registers_both_edges() {
+    let mut j = Joystick::new(0.15);
+    j.begin_frame();
+    j.handle(RawEvent::Button(Button::A, true));
+    j.handle(RawEvent::Button(Button::A, false));
+    assert!(!j.pressed(Button::A), "the button is up again at read time");
+    assert!(j.just_pressed(Button::A), "but the press edge must not be lost");
+    assert!(j.just_released(Button::A), "nor the release edge");
+
+    // The edges are strictly per-frame: gone after the next begin_frame.
+    j.begin_frame();
+    assert!(!j.just_pressed(Button::A));
+    assert!(!j.just_released(Button::A));
+}
+
+/// A release+re-press inside one frame (held before, still held after) must
+/// surface both edges too — the tap in the middle is real input.
+#[test]
+fn sub_frame_retrigger_registers_both_edges() {
+    let mut j = Joystick::new(0.15);
+    j.begin_frame();
+    j.handle(RawEvent::Button(Button::A, true));
+    j.begin_frame(); // now held across the frame boundary
+    j.handle(RawEvent::Button(Button::A, false));
+    j.handle(RawEvent::Button(Button::A, true));
+    assert!(j.pressed(Button::A));
+    assert!(j.just_released(Button::A), "the mid-frame release is an edge");
+    assert!(j.just_pressed(Button::A), "and the re-press is an edge");
+}
+
+// ── snapshot resync: absolute state, no fabricated press edges ───────────────
+
+/// A snapshot re-states standing state from before the seam: a button it lists
+/// as held must read `pressed` but NOT `just_pressed` — otherwise a launch
+/// while the launcher's A is still held fires a spurious action in the app's
+/// first frame.
+#[test]
+fn snapshot_held_buttons_do_not_fabricate_press_edges() {
+    let mut j = Joystick::new(0.15);
+    j.begin_frame();
+    j.apply_snapshot(&[Button::A], &[(Axis::LeftX, 0.5)]);
+    assert!(j.pressed(Button::A), "snapshot-held button reads held");
+    assert!(
+        !j.just_pressed(Button::A),
+        "but produces no press edge — it was held before the seam"
+    );
+    assert_eq!(j.axis(Axis::LeftX), 0.5, "axes resync too");
+}
+
+/// The stuck-key recovery: a stale held direction (its release was dropped)
+/// must be cleared by the next snapshot, releasing the fold for the opposite
+/// direction.
+#[test]
+fn snapshot_clears_a_stale_direction_and_unblocks_the_fold() {
+    let mut j = Joystick::new(0.15);
+    j.begin_frame();
+    j.handle(RawEvent::Button(Button::DPadRight, true));
+    // ...the release is lost (queue overflow)...
+    j.begin_frame();
+    j.apply_snapshot(&[], &[]); // resync: nothing is held
+    assert_eq!(j.dpad(), None, "the ghost Right is gone");
+    j.handle(RawEvent::Button(Button::DPadLeft, true));
+    assert_eq!(j.dpad(), Some(Dir::Left), "Left works again after the resync");
+}
+
+/// Per-player routing of snapshots: a resync for player 1 must not disturb
+/// player 0's live state.
+#[test]
+fn players_apply_snapshot_routes_per_player() {
+    use cubekit::input::InputSnapshot;
+    let mut players = Players::new(0.15);
+    players.begin_frame();
+    players.route(0, RawEvent::Button(Button::A, true));
+    players.route(1, RawEvent::Button(Button::B, true));
+
+    // Player 1 resyncs to "nothing held"; player 0 is untouched.
+    players.apply_snapshot(1, &InputSnapshot { held: vec![], axes: vec![] });
+    assert!(players.joystick(0).pressed(Button::A), "player 0 keeps its state");
+    assert!(!players.joystick(1).pressed(Button::B), "player 1 is resynced");
+}
