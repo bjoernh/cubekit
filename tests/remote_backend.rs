@@ -251,6 +251,7 @@ fn run_udp(
                 handshaken = true;
                 // Bind the stream → unblocks the client's `connect`.
                 let _ = ev_tx.send(WireEvent::FrameStreamBound {
+                    event_seq: None,
                     max_inflight: 1,
                     policy: "latest-frame-wins".to_owned(),
                     expected_payload_bytes: u32::try_from(REMOTE_FRAME_PAYLOAD_BYTES).unwrap(),
@@ -277,6 +278,7 @@ fn run_udp(
             }
             AckMode::Dropped => {
                 let _ = ev_tx.send(WireEvent::PresentDropped {
+                    event_seq: None,
                     seq: u64::from(hdr.seq),
                     reason: cube_proto::event::PresentDroppedReason::TooLate,
                 });
