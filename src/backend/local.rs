@@ -1026,7 +1026,7 @@ fn route_packet(
     let Ok(event) = serde_json::from_slice::<WireEvent>(bytes) else {
         // A genuinely unparseable packet — dropped. Note an `overlay.dismissed`
         // with a `reason` token this build does not know no longer lands here:
-        // `OverlayDismissReason::Unknown` (`#[serde(other)]`, LEDCube/cube#33)
+        // `OverlayDismissReason::Unknown` (`#[serde(other)]`)
         // makes that strict decode always succeed, so the former tolerant
         // recovery path (R5.5) is no longer needed.
         return;
@@ -1474,7 +1474,7 @@ mod tests {
         assert!(snap.axes.is_empty());
     }
 
-    /// Regression (LEDCube/cubekit on-cube dpad decode gap): cube-input forwards
+    /// Regression (on-cube dpad decode gap): cube-input forwards
     /// the canonical dpad — including the axis→dpad fold for stick/0..255 pads
     /// (8BitDo Zero) — as `kind="btn"` with the *bare* wire name `"up"`/`"down"`/
     /// `"left"`/`"right"`. The on-cube `button_for` previously knew only the
@@ -1492,7 +1492,7 @@ mod tests {
         assert_eq!(button_for("btn_a"), Some(Button::A));
     }
 
-    /// LEDCube/cube#33: an `overlay.dismissed` whose `reason` token this build
+    /// an `overlay.dismissed` whose `reason` token this build
     /// does not know now decodes *strictly* through `WireEvent` to
     /// `OverlayDismissReason::Unknown` (the `#[serde(other)]` catch-all) — the
     /// former tolerant recovery path is gone. Known reasons still decode to their

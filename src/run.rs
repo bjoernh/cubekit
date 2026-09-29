@@ -46,7 +46,7 @@ pub enum Event {
         /// Why the overlay was dismissed. A reason token this build of
         /// `cube-proto` does not know decodes to
         /// [`cube_proto::event::OverlayDismissReason::Unknown`] (the
-        /// `#[serde(other)]` catch-all, LEDCube/cube#33): the app MUST stop
+        /// `#[serde(other)]` catch-all): the app MUST stop
         /// presenting into `layer` regardless of reason.
         reason: cube_proto::event::OverlayDismissReason,
     },

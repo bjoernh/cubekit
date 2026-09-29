@@ -169,7 +169,7 @@ mod tests {
             }
             Vec::new()
         }
-        fn poll_input(&mut self) -> Vec<RawEvent> {
+        fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
             Vec::new()
         }
         fn present(&mut self, _strip: &Strip) {

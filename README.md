@@ -8,67 +8,63 @@ app, joystick/IMU/audio input, a `derive(Params)`-based parameter and preset
 system with `cubectl`-driven persistence, and three execution backends
 (local on-cube, remote-over-LAN, and a fallback desktop window for
 development without a Pi). cubekit targets **cubed v6 only** — its `hello`
-handshake rejects any other protocol version. See
-`docs/src/reference/cubekit-spec-v1.md` in the meta-repo for the full
-normative specification.
+handshake rejects any other protocol version.
+
+## Quick start
+
+```sh
+cargo new my-cube-app && cd my-cube-app
+cargo add cubekit anyhow embedded-graphics@0.8
+```
+
+Or start from the ready-made packaging template in
+[`templates/cubekit-app`](templates/cubekit-app) (a minimal `App`, a parameter, and
+the Debian packaging that ships it to a cube). On a laptop with no cube attached the
+fallback backend opens a desktop window, so `cargo run` is all you need to develop.
+
+## Running on a cube
+
+The cube runs the LED Cube system packages from the apt repository at
+<https://apt.64b.de> (`cubed`, `cubectl`, the launcher and the panel driver). To install an
+app you built as a `.deb`:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://apt.64b.de/matrixserver.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/apt-64b.gpg
+echo "deb [signed-by=/etc/apt/keyrings/apt-64b.gpg] https://apt.64b.de stable main" \
+  | sudo tee /etc/apt/sources.list.d/led-cube.list
+sudo apt update
+sudo apt install ./my-cube-app_1.0.0_arm64.deb
+sudo systemctl kill -s HUP cubed     # rescan for newly installed apps
+```
 
 ## Dependency model
 
-cubekit depends on the core crates via **git dependencies** pinned to the
-core revision recorded in the meta-repo's `manifest.toml`:
+cubekit is a **source dependency**: there is no `libcubekit.deb` and no shared-object ABI —
+each app statically links its own copy. Depend on it from crates.io:
 
 ```toml
-cube-proto    = { git = "https://git.64b.de/LEDCube/cube", rev = "<core pin>" }
-cube-config   = { git = "https://git.64b.de/LEDCube/cube", rev = "<core pin>" }
-cube-presets  = { git = "https://git.64b.de/LEDCube/cube", rev = "<core pin>" }
-```
-
-This is what lets apps consume cubekit itself as a git dependency, per
-cubekit-spec §11.2 (cubekit is a *source* dependency — there is no
-`libcubekit.deb`, no shared-object ABI; each app statically links its own
-copy). Cargo rejects path dependencies that escape a git checkout, so
-cubekit's own deps must not point at `../core`:
-
-```toml
-# In an app's Cargo.toml:
 [dependencies]
-cubekit = { git = "https://git.64b.de/LEDCube/cubekit", rev = "<pinned-rev>" }
+cubekit = "0.5"
 ```
 
-When bumping the core pin in the meta-repo, bump the `rev` here in lockstep.
+cubekit builds on three small crates that define the cube's wire protocol and file formats —
+[`cube-proto`](https://crates.io/crates/cube-proto),
+[`cube-config`](https://crates.io/crates/cube-config) and
+[`cube-presets`](https://crates.io/crates/cube-presets) — maintained in the
+[cube-proto](https://github.com/bjoernh/cube-proto) repository. They come in
+automatically.
 
-For local co-development against a working tree of `core`, add an
-**uncommitted** override (do not commit it — the relative path would break
-standalone clones):
+To hack on those crates together with cubekit, override them with a temporary
+(uncommitted) patch:
 
 ```toml
 # .cargo/config.toml (or a temporary edit of Cargo.toml):
-[patch."https://git.64b.de/LEDCube/cube"]
-cube-proto   = { path = "../core/crates/cube-proto" }
-cube-config  = { path = "../core/crates/cube-config" }
-cube-presets = { path = "../core/crates/cube-presets" }
+[patch.crates-io]
+cube-proto   = { path = "../cube-proto/crates/cube-proto" }
+cube-config  = { path = "../cube-proto/crates/cube-config" }
+cube-presets = { path = "../cube-proto/crates/cube-presets" }
 ```
-
-The git.64b.de repos require authentication: use an SSH key with a global
-rewrite (`git config --global url."ssh://git@git.64b.de:2222/".insteadOf
-"https://git.64b.de/"`) plus `[net] git-fetch-with-cli = true` in
-`~/.cargo/config.toml`, or an HTTPS token via `.netrc`.
-
-## Known temporary deviation: manifest/schema emission
-
-`cube-config`'s `Manifest`, `RequiresSection`, and `PowerSection` types
-(`components/core/crates/cube-config/src/manifest.rs`) currently derive only
-`Deserialize`, not `Serialize` — they were written purely as a config
-*reader*. cubekit's manifest/unit-drop-in emission (Phase 11, spec §9.4)
-needs to *write* TOML in this shape, so for now it uses a small local
-serializer (its own mirror types / manual TOML construction) rather than
-round-tripping through `cube-config`'s types directly.
-
-This is a flagged follow-up: adding `#[derive(Serialize)]` to `Manifest`,
-`RequiresSection`, and `PowerSection` upstream in `core` would let cubekit's
-emission and `cube-config`'s parsing "agree by construction" (serialize with
-`cube-config`'s own types, deserialize with the same types, guaranteed
-round-trip). Tracked for a future core change; not blocking for cubekit.
 
 ## Feature flags
 
@@ -87,3 +83,9 @@ input/output capability can disable defaults and opt back in selectively.
 - `src/lib.rs` — the `cubekit` facade crate (this package).
 - `cubekit-macros/` — proc-macro crate providing `derive(Params)`,
   `derive(ParamEnum)`, and `#[cubekit::main]` (implemented in later phases).
+
+## Repository and license
+
+The canonical repository is hosted on Forgejo (`git.64b.de`); the GitHub repository
+<https://github.com/bjoernh/cubekit> mirrors `main` and tags. Licensed under the
+[MIT License](LICENSE).

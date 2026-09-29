@@ -551,7 +551,7 @@ fn ring_exhaustion_blocks_until_release() {
     worker.join().unwrap();
 }
 
-// ── parameter propagation (LEDCube/cube-system#21) ────────────────────────────
+// ── parameter propagation ────────────────────────────────────────────────────
 
 /// Drain `poll_param_changes` until `pred` matches one or the timeout elapses.
 fn wait_for_param(
@@ -572,7 +572,6 @@ fn wait_for_param(
 /// A live `param.changed` fan-out (what cubed sends for a `cubectl set`) is
 /// surfaced through `poll_param_changes` so the main loop can apply it to the
 /// app's ParamStore. Without this the running animation never sees the change
-/// (LEDCube/cube-system#21).
 #[test]
 fn param_changed_event_is_surfaced() {
     let mock = Mock::start(MockConfig::default());

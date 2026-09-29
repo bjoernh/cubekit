@@ -177,7 +177,7 @@ pub trait App: Sized {
     /// (`overlay.dismissed`, SDS v7 §5.13, §6.1 — remediation R5.3). The app MUST
     /// stop presenting into `layer`; `reason` is why. A reason token this build
     /// does not recognise arrives as
-    /// [`cube_proto::event::OverlayDismissReason::Unknown`] (LEDCube/cube#33) —
+    /// [`cube_proto::event::OverlayDismissReason::Unknown`] —
     /// still stop presenting. Default: no-op. Delivered from the main loop as the
     /// matching lifecycle event is drained, before the next frame.
     fn on_overlay_dismissed(

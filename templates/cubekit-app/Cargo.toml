@@ -3,18 +3,14 @@ name = "cube-app-template"
 version = "0.1.0"
 edition = "2024"
 description = "A Cube 2.0 application built on the cubekit SDK"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 
 [[bin]]
 name = "cube-app-template"
 path = "src/main.rs"
 
 [dependencies]
-# In a real app repo, depend on the published cubekit SDK over git:
-#   cubekit = { git = "https://git.64b.de/LEDCube/cubekit", branch = "main" }
-# When developing inside the cube-system meta-repo, a path dependency works too:
-#   cubekit = { path = "../../.." }
-cubekit = { git = "https://git.64b.de/LEDCube/cubekit", branch = "main" }
+cubekit = "0.5"
 anyhow = "1"
 embedded-graphics = "0.8"
 

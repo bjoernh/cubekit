@@ -5,7 +5,7 @@
 //! position *and* heading across edges, the face↔strip mapping, and the face↔world
 //! projection that links the 2D game layer to the 3D animation layer and the IMU.
 //!
-//! Conventions (ported from libcube `components/sdk`):
+//! Conventions (ported from libcube):
 //! - Face order / index: `front=0, right=1, back=2, left=3, top=4, bottom=5`
 //!   (`ScreenNumber` in libcube `Geometry.h`).
 //! - Strip layout (`Pack.cpp`): the 384×64 strip places faces left→right in the

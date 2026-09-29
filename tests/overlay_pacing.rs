@@ -225,7 +225,7 @@ async fn handle(conn: &UnixSeqpacket, state: &Arc<Mutex<MockState>>, bytes: &[u8
             state.lock().unwrap().focuses.push((app, transition));
             send_resp(conn, ok(id, None)).await;
         }
-        // The client's startup parameter seed (LEDCube/cube-system#21): answer
+        // The client's startup parameter seed: answer
         // immediately with an empty snapshot so `connect()` does not pay the
         // local backend's `get-all` timeout on every test in this suite.
         Request::GetAll { id, .. } => {
@@ -498,23 +498,13 @@ fn launch_and_focus_carry_transition_spec() {
     );
 }
 
-/// R5.9: the R4.3 golden wire fixtures decode into the exact shapes cubekit's
-/// backend routes on — the cross-SDK contract artifact. A drift in the daemon's
-/// wire vocabulary fails here.
+/// The golden wire fixtures decode into the exact shapes cubekit's backend
+/// routes on — the cross-SDK contract artifact (vendored from the `cube-proto`
+/// repository, `crates/cube-proto/tests/fixtures/wire`). A drift in the
+/// daemon's wire vocabulary fails here.
 #[test]
 fn golden_wire_fixtures_decode() {
-    // The fixtures live in the core repo (R4.3). In the meta-repo layout core is
-    // a sibling submodule; in a standalone cubekit checkout it is absent, so skip
-    // rather than fail (vendoring the fixtures into cubekit is R7.1's contract-CI
-    // job).
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../core/crates/cube-proto/tests/fixtures/wire"
-    );
-    if !std::path::Path::new(dir).is_dir() {
-        eprintln!("golden_wire_fixtures_decode: {dir} absent (standalone checkout), skipping");
-        return;
-    }
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/wire");
     let read = |name: &str| std::fs::read(format!("{dir}/{name}")).unwrap();
 
     // Overlay-buffer release carries the `layer` field (routes to the overlay
@@ -541,7 +531,7 @@ fn golden_wire_fixtures_decode() {
         dismissed,
         WireEvent::OverlayDismissed { layer: 7, reason: OverlayDismissReason::Released }
     ));
-    // The forward-compat contract artifact (LEDCube/cube#33): an
+    // The forward-compat contract artifact: an
     // `overlay.dismissed` carrying a `reason` token this build does not know
     // decodes strictly to `OverlayDismissReason::Unknown` — the same catch-all
     // libcube maps to, so both SDKs converge on one shape.
@@ -561,7 +551,7 @@ fn golden_wire_fixtures_decode() {
         other => panic!("expected launch, got {other:?}"),
     }
     // (The unknown-reason strict decode → `OverlayDismissReason::Unknown` is
-    //  also unit-tested in `src/backend/local.rs::tests`; LEDCube/cube#33 folded
+    //  also unit-tested in `src/backend/local.rs::tests`; folded
     //  the former R5.5 tolerant-recovery path into the proto enum's
     //  `#[serde(other)]` catch-all.)
 }

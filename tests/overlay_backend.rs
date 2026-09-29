@@ -206,7 +206,7 @@ async fn handle_steady(
             state.lock().unwrap().releases.push(layer);
             send_resp(conn, ok_with(id, None)).await;
         }
-        // The client's startup parameter seed (LEDCube/cube-system#21): answer
+        // The client's startup parameter seed: answer
         // immediately with an empty snapshot so `connect()` does not pay the
         // local backend's `get-all` timeout on every test in this suite.
         Request::GetAll { id, .. } => {

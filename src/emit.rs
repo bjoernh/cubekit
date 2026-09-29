@@ -105,6 +105,7 @@ pub fn emit_manifest(info: &AppInfo) -> String {
             // cubekit fills its own SDK requirement; the helper yields a valid
             // caret requirement string, but fall back if it ever does not.
             cubekit: Some(VersionReq::parse(&cubekit_version_req()).unwrap_or(VersionReq::STAR)),
+            cubego: None,
             inputs: inputs.iter().map(|i| input_token(*i).to_owned()).collect(),
             sensors: sensors.iter().map(|s| sensor_token(*s).to_owned()).collect(),
             network,
