@@ -48,8 +48,8 @@ workspace = true
 # (https://github.com/bjoernh/cube-proto). Hacking them together with cubekit?
 # Add a `[patch.crates-io]` override — see the README.
 cube-proto = "0.2"
-cube-config = "0.1"
-cube-presets = "0.1"
+cube-config = "0.2"
+cube-presets = "0.2"
 cubekit-macros = { path = "cubekit-macros", version = "0.1.0" }
 
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
