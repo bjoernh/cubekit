@@ -59,6 +59,9 @@ const fn info() -> AppInfo {
     AppInfo {
         name: "cube-app-template",
         display_name: "Cube App Template",
+        // The manifest version shown to cubed and the companion; keep it in
+        // step with Cargo.toml (and debian/changelog) automatically.
+        version: env!("CARGO_PKG_VERSION"),
         // Set `requires: Requires { network: true, .. }` to have the packaging
         // emit and install the systemd network drop-in automatically.
         ..AppInfo::defaults()
