@@ -50,7 +50,7 @@ workspace = true
 cube-proto = "0.2"
 cube-config = "0.2"
 cube-presets = "0.2"
-cubekit-macros = { path = "cubekit-macros", version = "0.1.0" }
+cubekit-macros = { path = "cubekit-macros", version = "0.5.0" }
 
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
 arc-swap = "1"
