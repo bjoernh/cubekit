@@ -6,7 +6,7 @@
 //! sealed), then a steady loop that records `present`s and emits scripted
 //! events on demand. The tests drive a real [`LocalBackend`] against it.
 
-#![cfg(feature = "local")]
+#![cfg(all(feature = "local", target_os = "linux"))]
 
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -135,7 +135,9 @@ async fn run_mock(
     // attempt (the connection stays open) so the client exhausts its retries.
     let mut remaining_retries = cfg.register_ebadreq_retries;
     loop {
-        let Ok(bytes) = recv_packet(&conn).await else { return };
+        let Ok(bytes) = recv_packet(&conn).await else {
+            return;
+        };
         let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let id = v.get("id").and_then(serde_json::Value::as_u64).unwrap();
         if let Some(code) = cfg.register_error {
@@ -218,7 +220,9 @@ fn err(id: u64, code: CubeErrno) -> Response {
 }
 
 async fn send_resp(conn: &UnixSeqpacket, resp: Response) {
-    conn.send(&serde_json::to_vec(&resp).unwrap()).await.unwrap();
+    conn.send(&serde_json::to_vec(&resp).unwrap())
+        .await
+        .unwrap();
 }
 
 async fn send_event(conn: &UnixSeqpacket, ev: &WireEvent) {
@@ -246,8 +250,10 @@ async fn recv_with_fd(conn: &UnixSeqpacket) -> (Vec<u8>, Option<OwnedFd>) {
     let mut data = vec![0u8; cube_proto::MAX_MESSAGE_BYTES];
     let mut anc = [0u8; 64];
     let mut bufs = [std::io::IoSliceMut::new(&mut data)];
-    let (n, reader): (usize, AncillaryMessageReader) =
-        conn.recv_vectored_with_ancillary(&mut bufs, &mut anc).await.unwrap();
+    let (n, reader): (usize, AncillaryMessageReader) = conn
+        .recv_vectored_with_ancillary(&mut bufs, &mut anc)
+        .await
+        .unwrap();
     let mut fd = None;
     for msg in reader.messages() {
         if let AncillaryMessage::FileDescriptors(fds) = msg {
@@ -261,8 +267,7 @@ async fn recv_with_fd(conn: &UnixSeqpacket) -> (Vec<u8>, Option<OwnedFd>) {
 }
 
 fn seals_present(fd: &OwnedFd) -> bool {
-    let required =
-        (SealFlag::F_SEAL_SHRINK | SealFlag::F_SEAL_GROW | SealFlag::F_SEAL_SEAL).bits();
+    let required = (SealFlag::F_SEAL_SHRINK | SealFlag::F_SEAL_GROW | SealFlag::F_SEAL_SEAL).bits();
     match fcntl(fd.as_raw_fd(), FcntlArg::F_GET_SEALS) {
         Ok(bits) => (bits & required) == required,
         Err(_) => false,
@@ -306,15 +311,24 @@ fn wait_for_event(
 #[test]
 fn handshake_registers_three_sealed_buffers() {
     let mock = Mock::start(MockConfig::default());
-    let _backend = mock.backend().expect("connect should succeed against a v6 daemon");
+    let _backend = mock
+        .backend()
+        .expect("connect should succeed against a v6 daemon");
 
     assert!(
-        wait_until(|| mock.state.lock().unwrap().buffers.len() == 3, Duration::from_secs(2)),
+        wait_until(
+            || mock.state.lock().unwrap().buffers.len() == 3,
+            Duration::from_secs(2)
+        ),
         "expected three buffer.register messages"
     );
     let s = mock.state.lock().unwrap();
     assert_eq!(s.buffers, vec![0, 1, 2], "buffer ids 0..3");
-    assert_eq!(s.seals_ok, vec![true, true, true], "all memfds SHRINK|GROW|SEAL sealed");
+    assert_eq!(
+        s.seals_ok,
+        vec![true, true, true],
+        "all memfds SHRINK|GROW|SEAL sealed"
+    );
 }
 
 #[test]
@@ -323,9 +337,14 @@ fn pre_v6_daemon_is_rejected() {
         protocol_version: "1.0".to_owned(),
         ..MockConfig::default()
     });
-    let err = mock.backend().expect_err("a pre-v6 daemon must be rejected");
+    let err = mock
+        .backend()
+        .expect_err("a pre-v6 daemon must be rejected");
     let msg = format!("{err:#}");
-    assert!(msg.contains("v6") || msg.contains("1.1"), "version error: {msg}");
+    assert!(
+        msg.contains("v6") || msg.contains("1.1"),
+        "version error: {msg}"
+    );
 }
 
 #[test]
@@ -336,7 +355,10 @@ fn register_ebadreq_gives_cube_app_hint() {
     });
     let err = mock.backend().expect_err("EBADREQ register must fail");
     let msg = format!("{err:#}");
-    assert!(msg.contains("cube-app"), "expected sudo -u cube-app hint: {msg}");
+    assert!(
+        msg.contains("cube-app"),
+        "expected sudo -u cube-app hint: {msg}"
+    );
 }
 
 #[test]
@@ -352,7 +374,10 @@ fn supervised_register_retries_past_ebadreq() {
         .backend()
         .expect("register should succeed after a few EBADREQ retries");
     assert!(
-        wait_until(|| mock.state.lock().unwrap().buffers.len() == 3, Duration::from_secs(2)),
+        wait_until(
+            || mock.state.lock().unwrap().buffers.len() == 3,
+            Duration::from_secs(2)
+        ),
         "the three buffers registered once register finally succeeded"
     );
 }
@@ -361,9 +386,16 @@ fn supervised_register_retries_past_ebadreq() {
 fn present_displayed_maps_to_present_accepted() {
     let mock = Mock::start(MockConfig::default());
     let mut backend = mock.backend().unwrap();
-    mock.emit(WireEvent::PresentDisplayed { seq: 1, buffer_id: 0 });
+    mock.emit(WireEvent::PresentDisplayed {
+        seq: 1,
+        buffer_id: 0,
+    });
     assert!(
-        wait_for_event(&mut backend, |e| e == cubekit::run::Event::PresentAccepted, Duration::from_secs(2)),
+        wait_for_event(
+            &mut backend,
+            |e| e == cubekit::run::Event::PresentAccepted,
+            Duration::from_secs(2)
+        ),
         "present.displayed should surface as PresentAccepted"
     );
 }
@@ -373,20 +405,50 @@ fn lifecycle_events_map() {
     let mock = Mock::start(MockConfig::default());
     let mut backend = mock.backend().unwrap();
 
-    mock.emit(WireEvent::FocusLost { reason: FocusLostReason::AppSwitch });
-    assert!(wait_for_event(&mut backend, |e| e == cubekit::run::Event::FocusLost, Duration::from_secs(2)));
+    mock.emit(WireEvent::FocusLost {
+        reason: FocusLostReason::AppSwitch,
+    });
+    assert!(wait_for_event(
+        &mut backend,
+        |e| e == cubekit::run::Event::FocusLost,
+        Duration::from_secs(2)
+    ));
 
     mock.emit(WireEvent::FocusGained);
-    assert!(wait_for_event(&mut backend, |e| e == cubekit::run::Event::FocusGained, Duration::from_secs(2)));
+    assert!(wait_for_event(
+        &mut backend,
+        |e| e == cubekit::run::Event::FocusGained,
+        Duration::from_secs(2)
+    ));
 
-    mock.emit(WireEvent::PowerState { state: PowerState::Blanked, event_seq: None });
-    assert!(wait_for_event(&mut backend, |e| e == cubekit::run::Event::PowerBlanked, Duration::from_secs(2)));
+    mock.emit(WireEvent::PowerState {
+        state: PowerState::Blanked,
+        event_seq: None,
+    });
+    assert!(wait_for_event(
+        &mut backend,
+        |e| e == cubekit::run::Event::PowerBlanked,
+        Duration::from_secs(2)
+    ));
 
-    mock.emit(WireEvent::PowerState { state: PowerState::Active, event_seq: None });
-    assert!(wait_for_event(&mut backend, |e| e == cubekit::run::Event::PowerActive, Duration::from_secs(2)));
+    mock.emit(WireEvent::PowerState {
+        state: PowerState::Active,
+        event_seq: None,
+    });
+    assert!(wait_for_event(
+        &mut backend,
+        |e| e == cubekit::run::Event::PowerActive,
+        Duration::from_secs(2)
+    ));
 
-    mock.emit(WireEvent::FocusLost { reason: FocusLostReason::Stopping });
-    assert!(wait_for_event(&mut backend, |e| e == cubekit::run::Event::Stopping, Duration::from_secs(2)));
+    mock.emit(WireEvent::FocusLost {
+        reason: FocusLostReason::Stopping,
+    });
+    assert!(wait_for_event(
+        &mut backend,
+        |e| e == cubekit::run::Event::Stopping,
+        Duration::from_secs(2)
+    ));
 }
 
 #[test]
@@ -404,7 +466,9 @@ fn input_events_map() {
     });
     assert!(
         wait_until(
-            || backend.poll_input().contains(&(0, RawEvent::Button(Button::A, true))),
+            || backend
+                .poll_input()
+                .contains(&(0, RawEvent::Button(Button::A, true))),
             Duration::from_secs(2)
         ),
         "btn_a press should map to player-0 Button(A, true)"
@@ -423,7 +487,9 @@ fn input_events_map() {
     });
     assert!(
         wait_until(
-            || backend.poll_input().contains(&(0, RawEvent::Button(Button::Start, true))),
+            || backend
+                .poll_input()
+                .contains(&(0, RawEvent::Button(Button::Start, true))),
             Duration::from_secs(2)
         ),
         "kind=btn btn_start press should map to player-0 Button(Start, true)"
@@ -442,7 +508,9 @@ fn input_events_map() {
     });
     assert!(
         wait_until(
-            || backend.poll_input().contains(&(1, RawEvent::Button(Button::B, true))),
+            || backend
+                .poll_input()
+                .contains(&(1, RawEvent::Button(Button::B, true))),
             Duration::from_secs(2)
         ),
         "player-1 input.event should map to (1, Button(B, true))"
@@ -458,7 +526,9 @@ fn input_events_map() {
     });
     assert!(
         wait_until(
-            || backend.poll_input().contains(&(2, RawEvent::Connected(true))),
+            || backend
+                .poll_input()
+                .contains(&(2, RawEvent::Connected(true))),
             Duration::from_secs(2)
         ),
         "input.player_connected should map to (player, Connected(true))"
@@ -467,7 +537,9 @@ fn input_events_map() {
     mock.emit(WireEvent::InputPlayerDisconnected { player: 2 });
     assert!(
         wait_until(
-            || backend.poll_input().contains(&(2, RawEvent::Connected(false))),
+            || backend
+                .poll_input()
+                .contains(&(2, RawEvent::Connected(false))),
             Duration::from_secs(2)
         ),
         "input.player_disconnected should map to (player, Connected(false))"
@@ -485,7 +557,10 @@ fn buffer_release_recycles_the_id() {
     backend.present(&strip);
     backend.present(&strip);
     assert!(
-        wait_until(|| mock.state.lock().unwrap().presents.len() == 3, Duration::from_secs(2)),
+        wait_until(
+            || mock.state.lock().unwrap().presents.len() == 3,
+            Duration::from_secs(2)
+        ),
         "three presents recorded"
     );
 
@@ -499,11 +574,17 @@ fn buffer_release_recycles_the_id() {
     backend.present(&strip); // blocks until the release arrives, then reuses id 1
 
     assert!(
-        wait_until(|| mock.state.lock().unwrap().presents.len() == 4, Duration::from_secs(2)),
+        wait_until(
+            || mock.state.lock().unwrap().presents.len() == 4,
+            Duration::from_secs(2)
+        ),
         "fourth present recorded"
     );
     let s = mock.state.lock().unwrap();
-    assert_eq!(s.presents[3].1, 1, "fourth present reuses the released buffer id 1");
+    assert_eq!(
+        s.presents[3].1, 1,
+        "fourth present reuses the released buffer id 1"
+    );
     assert_eq!(s.buffers.len(), 3, "ring never grows past three buffers");
 }
 
@@ -551,7 +632,7 @@ fn ring_exhaustion_blocks_until_release() {
     worker.join().unwrap();
 }
 
-// ── parameter propagation (LEDCube/cube-system#21) ────────────────────────────
+// ── parameter propagation ────────────────────────────────────────────────────
 
 /// Drain `poll_param_changes` until `pred` matches one or the timeout elapses.
 fn wait_for_param(
@@ -572,7 +653,6 @@ fn wait_for_param(
 /// A live `param.changed` fan-out (what cubed sends for a `cubectl set`) is
 /// surfaced through `poll_param_changes` so the main loop can apply it to the
 /// app's ParamStore. Without this the running animation never sees the change
-/// (LEDCube/cube-system#21).
 #[test]
 fn param_changed_event_is_surfaced() {
     let mock = Mock::start(MockConfig::default());
@@ -626,7 +706,10 @@ fn params_changed_event_surfaces_every_key() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(seen.iter().any(|k| k == "speed"), "speed missing: {seen:?}");
-    assert!(seen.iter().any(|k| k == "palette"), "palette missing: {seen:?}");
+    assert!(
+        seen.iter().any(|k| k == "palette"),
+        "palette missing: {seen:?}"
+    );
 }
 
 /// The startup `get-all` seed (cubed's authoritative snapshot) is delivered

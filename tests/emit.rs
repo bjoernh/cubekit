@@ -93,7 +93,10 @@ fn manifest_roundtrips_through_cube_config() {
     assert!(req.libcube.is_none(), "exactly one of libcube/cubekit");
     assert!(req.inputs.iter().any(|i| i == "joystick"));
     assert!(req.sensors.iter().any(|s| s == "imu"));
-    assert!(m.power.expect("power section").idle_blank, "idle_blank preserved");
+    assert!(
+        m.power.expect("power section").idle_blank,
+        "idle_blank preserved"
+    );
 }
 
 #[test]
@@ -101,18 +104,27 @@ fn catalog_metadata_renders_and_roundtrips() {
     let toml = emit_manifest(&catalog_app());
 
     // The four §A1 fields render in the emitted TOML.
-    assert!(toml.contains("accent = \"green\""), "accent token emitted: {toml}");
+    assert!(
+        toml.contains("accent = \"green\""),
+        "accent token emitted: {toml}"
+    );
     assert!(
         toml.contains("description = \"Classic snake, six faces\""),
         "description emitted: {toml}"
     );
-    assert!(toml.contains("preview = \"preview.gif\""), "preview emitted: {toml}");
+    assert!(
+        toml.contains("preview = \"preview.gif\""),
+        "preview emitted: {toml}"
+    );
     // `players` emits as an inline table (not an `[app.players]` sub-section).
     assert!(
         toml.contains("players = {") && toml.contains("min = 1") && toml.contains("max = 2"),
         "players inline table emitted: {toml}"
     );
-    assert!(!toml.contains("[app.players]"), "players not a sub-section: {toml}");
+    assert!(
+        !toml.contains("[app.players]"),
+        "players not a sub-section: {toml}"
+    );
 
     // And they round-trip through the cube-config loader.
     let dir = tempfile::tempdir().unwrap();
@@ -120,7 +132,10 @@ fn catalog_metadata_renders_and_roundtrips() {
     std::fs::write(&path, &toml).unwrap();
     let m = cube_config::load_manifest(&path).expect("emitted manifest must parse");
     assert_eq!(m.app.accent, Some(Accent::Green));
-    assert_eq!(m.app.description.as_deref(), Some("Classic snake, six faces"));
+    assert_eq!(
+        m.app.description.as_deref(),
+        Some("Classic snake, six faces")
+    );
     assert_eq!(m.app.preview.as_deref(), Some("preview.gif"));
     assert_eq!(m.app.players.map(|p| (p.min, p.max)), Some((1, 2)));
 }
@@ -166,9 +181,18 @@ fn catalog_metadata_omitted_when_unset() {
     // A plain app declaring none of the four fields emits none of the keys.
     let toml = emit_manifest(&net_app());
     assert!(!toml.contains("accent"), "no accent key when unset: {toml}");
-    assert!(!toml.contains("description"), "no description key when unset: {toml}");
-    assert!(!toml.contains("preview"), "no preview key when unset: {toml}");
-    assert!(!toml.contains("players"), "no players key when unset: {toml}");
+    assert!(
+        !toml.contains("description"),
+        "no description key when unset: {toml}"
+    );
+    assert!(
+        !toml.contains("preview"),
+        "no preview key when unset: {toml}"
+    );
+    assert!(
+        !toml.contains("players"),
+        "no players key when unset: {toml}"
+    );
 }
 
 #[test]
@@ -196,6 +220,12 @@ fn network_dropin_only_when_required() {
     assert!(with.contains("[Service]"), "valid systemd drop-in: {with}");
 
     // Absent when network is not required.
-    let plain = AppInfo { name: "x", ..AppInfo::defaults() };
-    assert!(emit_network_dropin(&plain).is_none(), "no drop-in without network");
+    let plain = AppInfo {
+        name: "x",
+        ..AppInfo::defaults()
+    };
+    assert!(
+        emit_network_dropin(&plain).is_none(),
+        "no drop-in without network"
+    );
 }

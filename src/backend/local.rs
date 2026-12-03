@@ -773,8 +773,8 @@ async fn setup(
     // Register the three sealed memfd buffers via SCM_RIGHTS.
     let mut memfds = Vec::with_capacity(NUM_BUFFERS as usize);
     for buffer_id in 0..NUM_BUFFERS {
-        let fd =
-            make_sealed_memfd(BUFFER_SIZE).with_context(|| format!("creating buffer {buffer_id}"))?;
+        let fd = make_sealed_memfd(BUFFER_SIZE)
+            .with_context(|| format!("creating buffer {buffer_id}"))?;
         send_json_with_fd(
             &conn,
             &Request::BufferRegister {
@@ -789,10 +789,7 @@ async fn setup(
             &fd,
         )
         .await?;
-        expect_ok(
-            recv_response(&conn).await?,
-            "buffer.register",
-        )?;
+        expect_ok(recv_response(&conn).await?, "buffer.register")?;
         memfds.push(fd);
     }
 
@@ -811,7 +808,11 @@ async fn setup(
 /// request here): a daemon — real or, in tests, an intentionally minimal mock —
 /// that never answers `get-all` must not hang [`setup`] forever; a failure or
 /// timeout is logged and the app falls back to its schema/persisted defaults.
-async fn seed_params(conn: &UnixSeqpacket, name: &str, param_tx: &mpsc::Sender<(String, ParamValue)>) {
+async fn seed_params(
+    conn: &UnixSeqpacket,
+    name: &str,
+    param_tx: &mpsc::Sender<(String, ParamValue)>,
+) {
     match tokio::time::timeout(REQUEST_TIMEOUT, seed_params_via_get_all(conn, name)).await {
         Ok(Ok(seed)) => {
             for (key, value) in seed {
@@ -1026,7 +1027,7 @@ fn route_packet(
     let Ok(event) = serde_json::from_slice::<WireEvent>(bytes) else {
         // A genuinely unparseable packet — dropped. Note an `overlay.dismissed`
         // with a `reason` token this build does not know no longer lands here:
-        // `OverlayDismissReason::Unknown` (`#[serde(other)]`, LEDCube/cube#33)
+        // `OverlayDismissReason::Unknown` (`#[serde(other)]`)
         // makes that strict decode always succeed, so the former tolerant
         // recovery path (R5.5) is no longer needed.
         return;
@@ -1041,7 +1042,9 @@ fn route_packet(
         // free channel; only true base-ring ids refill the base triple-buffer, so
         // an overlay release can never poison the base ring and silently drop base
         // frames.
-        WireEvent::BufferRelease { buffer_id, layer, .. } => {
+        WireEvent::BufferRelease {
+            buffer_id, layer, ..
+        } => {
             let is_overlay = layer.is_some()
                 || overlay_layer_of.contains_key(&buffer_id)
                 || buffer_id >= FIRST_OVERLAY_BUFFER_ID;
@@ -1067,7 +1070,13 @@ fn route_packet(
                 PowerState::Blanked => Event::PowerBlanked,
             });
         }
-        WireEvent::InputEvent { kind, code, value, player, .. } => {
+        WireEvent::InputEvent {
+            kind,
+            code,
+            value,
+            player,
+            ..
+        } => {
             for raw in map_input(&kind, &code, value) {
                 let _ = input_tx.send(InputMsg::Event(player, raw));
             }
@@ -1109,7 +1118,9 @@ fn route_packet(
         // fabricate press edges for standing state. (Replaying the held set as
         // press events — the old behaviour — could neither release stale keys
         // nor avoid spurious `just_pressed` edges.)
-        WireEvent::InputSnapshot { keys, abs, player, .. } => {
+        WireEvent::InputSnapshot {
+            keys, abs, player, ..
+        } => {
             let _ = input_tx.send(InputMsg::Snapshot(player, snapshot_to_input(&keys, &abs)));
         }
         _ => {} // other events are not surfaced to the app
@@ -1265,9 +1276,8 @@ async fn recv_response(conn: &UnixSeqpacket) -> anyhow::Result<Response> {
         {
             continue;
         }
-        return serde_json::from_slice::<Response>(&bytes).with_context(|| {
-            format!("decoding response: {:?}", String::from_utf8_lossy(&bytes))
-        });
+        return serde_json::from_slice::<Response>(&bytes)
+            .with_context(|| format!("decoding response: {:?}", String::from_utf8_lossy(&bytes)));
     }
 }
 
@@ -1286,7 +1296,10 @@ fn expect_ok(resp: Response, label: &str) -> anyhow::Result<Option<serde_json::V
 /// any events / `buffer.release`s seen in the meantime so input and back-pressure
 /// keep flowing during a synchronous round-trip. Stray responses for other ids
 /// are skipped.
-#[allow(clippy::too_many_arguments, reason = "internal correlated-request helper")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal correlated-request helper"
+)]
 async fn recv_correlated_response(
     conn: &UnixSeqpacket,
     id: u64,
@@ -1316,9 +1329,8 @@ async fn recv_correlated_response(
             );
             continue;
         }
-        let resp: Response = serde_json::from_slice(&bytes).with_context(|| {
-            format!("decoding response: {:?}", String::from_utf8_lossy(&bytes))
-        })?;
+        let resp: Response = serde_json::from_slice(&bytes)
+            .with_context(|| format!("decoding response: {:?}", String::from_utf8_lossy(&bytes)))?;
         if resp.id == id {
             return Ok(resp);
         }
@@ -1327,7 +1339,10 @@ async fn recv_correlated_response(
 
 /// Send a correlated request (no fd) and await its response, routing interleaved
 /// events (`overlay.acquire` / `overlay.release` / `launch` / `focus`).
-#[allow(clippy::too_many_arguments, reason = "internal correlated-request helper")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal correlated-request helper"
+)]
 async fn send_request(
     conn: &UnixSeqpacket,
     id: u64,
@@ -1359,7 +1374,10 @@ async fn send_request(
 /// (SDS v7 §5.13, R5.2). Each is a sealed memfd; the reverse `buffer_id → layer`
 /// map is populated so a later `buffer.release` routes to the overlay free
 /// channel. On any failure the caller (acquire) releases the layer.
-#[allow(clippy::too_many_arguments, reason = "internal overlay-register helper")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal overlay-register helper"
+)]
 async fn register_overlay_buffers_io(
     conn: &UnixSeqpacket,
     overlay_fds: &mut HashMap<u32, OwnedFd>,
@@ -1447,22 +1465,37 @@ mod tests {
     /// buttons, stick axes normalize — and zero-valued keys are not held.
     #[test]
     fn snapshot_converts_to_absolute_resync() {
-        let keys: BTreeMap<String, i32> =
-            [("btn_a".to_owned(), 1), ("up".to_owned(), 1), ("btn_b".to_owned(), 0)]
-                .into_iter()
-                .collect();
+        let keys: BTreeMap<String, i32> = [
+            ("btn_a".to_owned(), 1),
+            ("up".to_owned(), 1),
+            ("btn_b".to_owned(), 0),
+        ]
+        .into_iter()
+        .collect();
         let abs: BTreeMap<String, i32> =
             [("abs_hat0x".to_owned(), -1), ("abs_x".to_owned(), 16384)]
                 .into_iter()
                 .collect();
         let snap = snapshot_to_input(&keys, &abs);
-        assert!(snap.held.contains(&Button::A), "held key maps to its button");
-        assert!(snap.held.contains(&Button::DPadUp), "bare canonical dpad name decodes");
-        assert!(snap.held.contains(&Button::DPadLeft), "hat -1 folds to DPadLeft");
+        assert!(
+            snap.held.contains(&Button::A),
+            "held key maps to its button"
+        );
+        assert!(
+            snap.held.contains(&Button::DPadUp),
+            "bare canonical dpad name decodes"
+        );
+        assert!(
+            snap.held.contains(&Button::DPadLeft),
+            "hat -1 folds to DPadLeft"
+        );
         assert!(!snap.held.contains(&Button::B), "value 0 is not held");
         let (axis, value) = snap.axes[0];
         assert_eq!(axis, Axis::LeftX);
-        assert!((value - 0.5).abs() < 0.01, "abs_x normalizes like a live event");
+        assert!(
+            (value - 0.5).abs() < 0.01,
+            "abs_x normalizes like a live event"
+        );
     }
 
     /// An empty snapshot (nothing held) still converts — the resync that clears
@@ -1474,7 +1507,7 @@ mod tests {
         assert!(snap.axes.is_empty());
     }
 
-    /// Regression (LEDCube/cubekit on-cube dpad decode gap): cube-input forwards
+    /// Regression (on-cube dpad decode gap): cube-input forwards
     /// the canonical dpad — including the axis→dpad fold for stick/0..255 pads
     /// (8BitDo Zero) — as `kind="btn"` with the *bare* wire name `"up"`/`"down"`/
     /// `"left"`/`"right"`. The on-cube `button_for` previously knew only the
@@ -1492,30 +1525,38 @@ mod tests {
         assert_eq!(button_for("btn_a"), Some(Button::A));
     }
 
-    /// LEDCube/cube#33: an `overlay.dismissed` whose `reason` token this build
+    /// an `overlay.dismissed` whose `reason` token this build
     /// does not know now decodes *strictly* through `WireEvent` to
     /// `OverlayDismissReason::Unknown` (the `#[serde(other)]` catch-all) — the
     /// former tolerant recovery path is gone. Known reasons still decode to their
     /// variants.
     #[test]
     fn overlay_dismissed_unknown_reason_decodes_strictly_to_unknown() {
-        use cube_proto::event::OverlayDismissReason;
         use cube_proto::Event as WireEvent;
+        use cube_proto::event::OverlayDismissReason;
 
-        let unknown: WireEvent =
-            serde_json::from_slice(br#"{"event":"overlay.dismissed","layer":9,"reason":"supernova"}"#)
-                .expect("an unknown reason must decode, not fail strict decode");
+        let unknown: WireEvent = serde_json::from_slice(
+            br#"{"event":"overlay.dismissed","layer":9,"reason":"supernova"}"#,
+        )
+        .expect("an unknown reason must decode, not fail strict decode");
         assert!(matches!(
             unknown,
-            WireEvent::OverlayDismissed { layer: 9, reason: OverlayDismissReason::Unknown }
+            WireEvent::OverlayDismissed {
+                layer: 9,
+                reason: OverlayDismissReason::Unknown
+            }
         ));
 
-        let known: WireEvent =
-            serde_json::from_slice(br#"{"event":"overlay.dismissed","layer":3,"reason":"released"}"#)
-                .expect("a known reason decodes to its variant");
+        let known: WireEvent = serde_json::from_slice(
+            br#"{"event":"overlay.dismissed","layer":3,"reason":"released"}"#,
+        )
+        .expect("a known reason decodes to its variant");
         assert!(matches!(
             known,
-            WireEvent::OverlayDismissed { layer: 3, reason: OverlayDismissReason::Released }
+            WireEvent::OverlayDismissed {
+                layer: 3,
+                reason: OverlayDismissReason::Released
+            }
         ));
     }
 

@@ -257,7 +257,11 @@ pub struct Task<T> {
 impl<T> Task<T> {
     /// Internal constructor used by the runtime.
     fn new(rx: tokio::sync::oneshot::Receiver<T>, abort: tokio::task::AbortHandle) -> Self {
-        Self { rx, abort, done: false }
+        Self {
+            rx,
+            abort,
+            done: false,
+        }
     }
 
     /// Non-blocking: returns `Some(result)` once the task has completed, else
@@ -327,7 +331,9 @@ pub struct EventSender<T> {
 
 impl<T> Clone for EventSender<T> {
     fn clone(&self) -> Self {
-        Self { tx: self.tx.clone() }
+        Self {
+            tx: self.tx.clone(),
+        }
     }
 }
 

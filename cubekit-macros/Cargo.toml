@@ -1,11 +1,16 @@
 [package]
 name = "cubekit-macros"
-version = "0.1.0"
+version = "0.5.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Proc-macros for cubekit (derive(Params), derive(ParamEnum), cubekit::main)."
+readme = "README.md"
+keywords = ["led-cube", "proc-macro", "cubekit"]
+categories = ["development-tools::procedural-macro-helpers"]
 
 [lib]
 proc-macro = true

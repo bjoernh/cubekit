@@ -30,9 +30,9 @@ pub mod runtime;
 pub mod time;
 pub mod topo;
 
-pub use app::{run_app, run_with_backend, run_with_backend_seeded, App, AppInfo, Ctx, Frame};
+pub use app::{App, AppInfo, Ctx, Frame, run_app, run_with_backend, run_with_backend_seeded};
 pub use backend::OverlayError;
-pub use cubekit_macros::{main, ParamEnum, Params};
+pub use cubekit_macros::{ParamEnum, Params, main};
 
 // The compositor overlay + transition wire vocabulary (SDS v7 §5.13, §6.1),
 // re-exported at the crate root so apps use `cubekit::TransitionKind` etc.

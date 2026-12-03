@@ -7,7 +7,7 @@ A copy-me starting point for a Cube 2.0 application written in Rust on the
 
 ```
 cube-app-template/
-├── Cargo.toml            # depends on cubekit (git) + embedded-graphics
+├── Cargo.toml            # depends on cubekit + embedded-graphics
 ├── src/main.rs           # a minimal App with one param and #[cubekit::main]
 ├── debian/
 │   ├── control           # arm64 package, build-deps cargo/rustc
@@ -25,8 +25,8 @@ cube-app-template/
    - `src/main.rs` → `info().name`
    - `debian/control` → `Source:` and `Package:`
    - `debian/rules` → `APP :=`
-3. Point the `cubekit` dependency at the SDK (git for a real app, or a path
-   dependency while hacking inside the meta-repo).
+3. The `cubekit` dependency comes from crates.io (`cubekit = "0.5"`); pin the
+   version you tested against.
 4. Write your `App` in `src/main.rs`.
 
 ## Develop with no cube
@@ -62,15 +62,13 @@ The app runs under the `cube-app@<name>.service` template unit shipped by
 
 ## Build the .deb
 
-Inside the cube-system build image (it already has rustup + the aarch64 target
-and cross linker):
+On a Debian trixie machine with rustup, the `aarch64-unknown-linux-gnu` target and
+the `gcc-aarch64-linux-gnu` cross linker installed:
 
 ```sh
 DEB_BUILD_OPTIONS="nocheck" dpkg-buildpackage -aarm64 -b -us -uc
 ```
 
-This is the same flow `scripts/build-all.sh` runs for every `components/apps/*`
-package; add your app there once it lives in the meta-repo.
 
 ## Sanity-check emission locally
 

@@ -47,7 +47,11 @@ fn argmax(v: &[f32]) -> usize {
 
 #[test]
 fn band_of_peak_energy_rises_with_frequency() {
-    let cfg = AudioAnalysis { bands: 16, beat_detection: false, ..AudioAnalysis::default() };
+    let cfg = AudioAnalysis {
+        bands: 16,
+        beat_detection: false,
+        ..AudioAnalysis::default()
+    };
 
     let mut low = Analyzer::new(&cfg, SR);
     let low_snaps = analyze(&mut low, &sine(200.0, SR, 1 << 15));
@@ -65,7 +69,10 @@ fn band_of_peak_energy_rises_with_frequency() {
 
 #[test]
 fn bands_are_smoothed_into_the_unit_range() {
-    let cfg = AudioAnalysis { bands: 16, ..AudioAnalysis::default() };
+    let cfg = AudioAnalysis {
+        bands: 16,
+        ..AudioAnalysis::default()
+    };
     let mut an = Analyzer::new(&cfg, SR);
     let snaps = analyze(&mut an, &sine(1000.0, SR, 1 << 15));
     let last = snaps.last().expect("a snapshot");
@@ -77,7 +84,11 @@ fn bands_are_smoothed_into_the_unit_range() {
 
 #[test]
 fn silence_has_no_beats_and_near_zero_rms() {
-    let cfg = AudioAnalysis { bands: 16, beat_detection: true, ..AudioAnalysis::default() };
+    let cfg = AudioAnalysis {
+        bands: 16,
+        beat_detection: true,
+        ..AudioAnalysis::default()
+    };
     let mut an = Analyzer::new(&cfg, SR);
     let snaps = analyze(&mut an, &vec![0.0f32; 1 << 15]);
     assert!(!snaps.is_empty(), "silence still produces window snapshots");
@@ -124,9 +135,16 @@ fn periodic_bursts_produce_onsets() {
 fn capture_is_headless_safe_and_exposes_a_silent_snapshot() {
     // On a host without an input device this must NOT panic; it reports
     // unavailable and yields a silent snapshot of the right shape.
-    let cap = AudioCapture::start(AudioAnalysis { bands: 16, ..AudioAnalysis::default() });
+    let cap = AudioCapture::start(AudioAnalysis {
+        bands: 16,
+        ..AudioAnalysis::default()
+    });
     let snap = cap.latest();
-    assert_eq!(snap.bands.len(), 16, "silent snapshot has one value per band");
+    assert_eq!(
+        snap.bands.len(),
+        16,
+        "silent snapshot has one value per band"
+    );
     assert!(snap.beat.is_none());
     // `available()` is host-dependent; just exercise the accessor.
     let _ = cap.available();
@@ -154,7 +172,11 @@ impl App for AudioApp {
 
     fn init(ctx: &mut Ctx<NoParams>) -> anyhow::Result<Self> {
         // Opt-in capture must succeed (headless-safe) and not block.
-        ctx.audio_capture(AudioAnalysis { bands: 8, beat_detection: true, ..AudioAnalysis::default() })?;
+        ctx.audio_capture(AudioAnalysis {
+            bands: 8,
+            beat_detection: true,
+            ..AudioAnalysis::default()
+        })?;
         Ok(AudioApp)
     }
 
@@ -182,7 +204,9 @@ impl Backend for OneFrameThenStop {
             self.pending_accept = false;
             return vec![Event::PresentAccepted];
         }
-        self.script.pop_front().unwrap_or_else(|| vec![Event::Sigterm])
+        self.script
+            .pop_front()
+            .unwrap_or_else(|| vec![Event::Sigterm])
     }
     fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
         Vec::new()
@@ -204,12 +228,18 @@ fn ctx_audio_capture_and_frame_audio_wire_through_the_loop() {
         primed: false,
         pending_accept: false,
     };
-    let info = AppInfo { name: "audio-test", ..AppInfo::defaults() };
+    let info = AppInfo {
+        name: "audio-test",
+        ..AppInfo::defaults()
+    };
     run_with_backend::<AudioApp, _>(info, backend).unwrap();
 
     let s = SEEN.lock().unwrap();
     assert!(s.saw_frame, "the app produced at least one frame");
-    assert_eq!(s.bands_len, 8, "frame.audio().bands() reflects the configured band count");
+    assert_eq!(
+        s.bands_len, 8,
+        "frame.audio().bands() reflects the configured band count"
+    );
 }
 
 // Keep `Beat`'s fields referenced so the type's surface is pinned by this test.

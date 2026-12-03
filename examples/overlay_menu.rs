@@ -51,7 +51,10 @@ struct NoParams {}
 impl OverlayMenu {
     /// Paint the modal menu panel into `self.overlay_buf` (ARGB8888): a
     /// translucent dark panel with three rows, the selected one highlighted.
-    #[allow(clippy::many_single_char_names, reason = "geometry + ARGB channel locals")]
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "geometry + ARGB channel locals"
+    )]
     fn paint_menu(&mut self) {
         let w = STRIP_WIDTH as usize;
         let h = STRIP_HEIGHT as usize;
@@ -174,7 +177,11 @@ const fn info() -> AppInfo {
     AppInfo {
         name: "overlay-menu",
         display_name: "Overlay Menu",
-        requires: Requires { inputs: &[Input::Joystick], sensors: &[], network: false },
+        requires: Requires {
+            inputs: &[Input::Joystick],
+            sensors: &[],
+            network: false,
+        },
         overlay_provides: true,
         ..AppInfo::defaults()
     }

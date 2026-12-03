@@ -15,7 +15,7 @@
 //!   * `launch`/`focus` carry a `TransitionSpec` on the wire (R5.8/R5.9).
 //!   * the R4.3 golden wire fixtures decode to the expected shapes (R5.9).
 
-#![cfg(feature = "local")]
+#![cfg(all(feature = "local", target_os = "linux"))]
 
 use std::collections::BTreeMap;
 use std::os::fd::OwnedFd;
@@ -129,7 +129,10 @@ async fn run_mock(
     let id = recv_id(&conn).await;
     send_resp(
         &conn,
-        ok(id, Some(serde_json::json!({ "protocol_version": "1.1", "surface": "v6" }))),
+        ok(
+            id,
+            Some(serde_json::json!({ "protocol_version": "1.1", "surface": "v6" })),
+        ),
     )
     .await;
     // register → OK.
@@ -182,9 +185,18 @@ async fn handle(conn: &UnixSeqpacket, state: &Arc<Mutex<MockState>>, bytes: &[u8
         Request::BufferRegister { id, .. } => {
             send_resp(conn, ok(id, None)).await;
         }
-        Request::Present { seq, buffer_id, layer, .. } => {
+        Request::Present {
+            seq,
+            buffer_id,
+            layer,
+            ..
+        } => {
             match layer {
-                Some(l) => state.lock().unwrap().overlay_presents.push((seq, buffer_id, l)),
+                Some(l) => state
+                    .lock()
+                    .unwrap()
+                    .overlay_presents
+                    .push((seq, buffer_id, l)),
                 None => state.lock().unwrap().base_presents.push((seq, buffer_id)),
             }
             // Release the buffer straight back so the client never wedges — base
@@ -217,15 +229,23 @@ async fn handle(conn: &UnixSeqpacket, state: &Arc<Mutex<MockState>>, bytes: &[u8
                 send_resp(conn, err(id, CubeErrno::ENOENT)).await;
             }
         }
-        Request::Launch { id, app, transition } => {
+        Request::Launch {
+            id,
+            app,
+            transition,
+        } => {
             state.lock().unwrap().launches.push((app, transition));
             send_resp(conn, ok(id, None)).await;
         }
-        Request::Focus { id, app, transition } => {
+        Request::Focus {
+            id,
+            app,
+            transition,
+        } => {
             state.lock().unwrap().focuses.push((app, transition));
             send_resp(conn, ok(id, None)).await;
         }
-        // The client's startup parameter seed (LEDCube/cube-system#21): answer
+        // The client's startup parameter seed: answer
         // immediately with an empty snapshot so `connect()` does not pay the
         // local backend's `get-all` timeout on every test in this suite.
         Request::GetAll { id, .. } => {
@@ -240,7 +260,11 @@ async fn handle(conn: &UnixSeqpacket, state: &Arc<Mutex<MockState>>, bytes: &[u8
 // ── mock I/O helpers ──────────────────────────────────────────────────────────
 
 fn ok(id: u64, result: Option<serde_json::Value>) -> Response {
-    Response { id, ok: true, body: ResponseBody::Result { result } }
+    Response {
+        id,
+        ok: true,
+        body: ResponseBody::Result { result },
+    }
 }
 
 fn err(id: u64, code: CubeErrno) -> Response {
@@ -248,13 +272,19 @@ fn err(id: u64, code: CubeErrno) -> Response {
         id,
         ok: false,
         body: ResponseBody::Error {
-            error: CubeError { code, message: "scripted".to_owned(), context: BTreeMap::new() },
+            error: CubeError {
+                code,
+                message: "scripted".to_owned(),
+                context: BTreeMap::new(),
+            },
         },
     }
 }
 
 async fn send_resp(conn: &UnixSeqpacket, resp: Response) {
-    conn.send(&serde_json::to_vec(&resp).unwrap()).await.unwrap();
+    conn.send(&serde_json::to_vec(&resp).unwrap())
+        .await
+        .unwrap();
 }
 
 async fn send_event(conn: &UnixSeqpacket, ev: &WireEvent) {
@@ -371,10 +401,15 @@ fn base_animation_drops_zero_frames_while_overlay_animates() {
     );
     // Overlay presents only ever use overlay ids (>= 3) and the acquired layer.
     assert!(
-        s.overlay_presents.iter().all(|&(_, id, l)| id >= 3 && l == layer),
+        s.overlay_presents
+            .iter()
+            .all(|&(_, id, l)| id >= 3 && l == layer),
         "overlay presents must use overlay ids and the acquired layer"
     );
-    assert!(!s.overlay_presents.is_empty(), "overlay presents were recorded");
+    assert!(
+        !s.overlay_presents.is_empty(),
+        "overlay presents were recorded"
+    );
 }
 
 /// R5.7: presenting into a layer the daemon has dismissed is a typed error, not
@@ -387,7 +422,10 @@ fn present_after_dismissed_errors() {
         .acquire_overlay(OverlayInputMode::None, None)
         .expect("acquire");
 
-    mock.emit(WireEvent::OverlayDismissed { layer, reason: OverlayDismissReason::FocusLost });
+    mock.emit(WireEvent::OverlayDismissed {
+        layer,
+        reason: OverlayDismissReason::FocusLost,
+    });
     // Drain events so the backend records the dismissal (poll_events applies the
     // hygiene: mark dismissed + drop memfds).
     assert!(
@@ -431,12 +469,20 @@ fn release_unknown_layer_errors() {
 fn double_acquire_yields_distinct_layers() {
     let mock = Mock::start();
     let mut backend = mock.backend().expect("connect");
-    let a = backend.acquire_overlay(OverlayInputMode::Modal, Some(1)).expect("acquire a");
-    let b = backend.acquire_overlay(OverlayInputMode::None, Some(3)).expect("acquire b");
+    let a = backend
+        .acquire_overlay(OverlayInputMode::Modal, Some(1))
+        .expect("acquire a");
+    let b = backend
+        .acquire_overlay(OverlayInputMode::None, Some(3))
+        .expect("acquire b");
     assert_ne!(a, b, "each acquire returns a distinct layer id");
 
-    backend.present_overlay(a, &argb_frame(0xFF00_00FF)).expect("present a");
-    backend.present_overlay(b, &argb_frame(0xFF00_FF00)).expect("present b");
+    backend
+        .present_overlay(a, &argb_frame(0xFF00_00FF))
+        .expect("present a");
+    backend
+        .present_overlay(b, &argb_frame(0xFF00_FF00))
+        .expect("present b");
 
     assert!(
         wait_until(
@@ -452,8 +498,10 @@ fn double_acquire_yields_distinct_layers() {
     // z was forwarded on each acquire (R5.9).
     let s = mock.state.lock().unwrap();
     assert!(
-        s.acquires.contains(&(Some(1), Some(OverlayInputMode::Modal)))
-            && s.acquires.contains(&(Some(3), Some(OverlayInputMode::None))),
+        s.acquires
+            .contains(&(Some(1), Some(OverlayInputMode::Modal)))
+            && s.acquires
+                .contains(&(Some(3), Some(OverlayInputMode::None))),
         "z and input were forwarded on overlay.acquire: {:?}",
         s.acquires
     );
@@ -466,10 +514,21 @@ fn launch_and_focus_carry_transition_spec() {
     let mock = Mock::start();
     let mut backend = mock.backend().expect("connect");
 
-    let dissolve = TransitionSpec { kind: TransitionKind::Dissolve, duration_ms: Some(250) };
-    backend.launch_app("pixelflow", Some(dissolve)).expect("launch");
+    let dissolve = TransitionSpec {
+        kind: TransitionKind::Dissolve,
+        duration_ms: Some(250),
+    };
     backend
-        .focus_app("clock", Some(TransitionSpec { kind: TransitionKind::Push, duration_ms: None }))
+        .launch_app("pixelflow", Some(dissolve))
+        .expect("launch");
+    backend
+        .focus_app(
+            "clock",
+            Some(TransitionSpec {
+                kind: TransitionKind::Push,
+                duration_ms: None,
+            }),
+        )
         .expect("focus");
 
     assert!(
@@ -492,36 +551,31 @@ fn launch_and_focus_carry_transition_spec() {
         s.focuses[0],
         (
             "clock".to_owned(),
-            Some(TransitionSpec { kind: TransitionKind::Push, duration_ms: None })
+            Some(TransitionSpec {
+                kind: TransitionKind::Push,
+                duration_ms: None
+            })
         ),
         "focus carried the push TransitionSpec verbatim"
     );
 }
 
-/// R5.9: the R4.3 golden wire fixtures decode into the exact shapes cubekit's
-/// backend routes on — the cross-SDK contract artifact. A drift in the daemon's
-/// wire vocabulary fails here.
+/// The golden wire fixtures decode into the exact shapes cubekit's backend
+/// routes on — the cross-SDK contract artifact (vendored from the `cube-proto`
+/// repository, `crates/cube-proto/tests/fixtures/wire`). A drift in the
+/// daemon's wire vocabulary fails here.
 #[test]
 fn golden_wire_fixtures_decode() {
-    // The fixtures live in the core repo (R4.3). In the meta-repo layout core is
-    // a sibling submodule; in a standalone cubekit checkout it is absent, so skip
-    // rather than fail (vendoring the fixtures into cubekit is R7.1's contract-CI
-    // job).
-    let dir = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../core/crates/cube-proto/tests/fixtures/wire"
-    );
-    if !std::path::Path::new(dir).is_dir() {
-        eprintln!("golden_wire_fixtures_decode: {dir} absent (standalone checkout), skipping");
-        return;
-    }
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/wire");
     let read = |name: &str| std::fs::read(format!("{dir}/{name}")).unwrap();
 
     // Overlay-buffer release carries the `layer` field (routes to the overlay
     // channel, R5.1); base release omits it (routes to the base ring).
     let ov: WireEvent = serde_json::from_slice(&read("buffer_release_overlay.json")).unwrap();
     match ov {
-        WireEvent::BufferRelease { layer, buffer_id, .. } => {
+        WireEvent::BufferRelease {
+            layer, buffer_id, ..
+        } => {
             assert_eq!(layer, Some(7));
             assert_eq!(buffer_id, 2);
         }
@@ -539,9 +593,12 @@ fn golden_wire_fixtures_decode() {
     let dismissed: WireEvent = serde_json::from_slice(&read("overlay_dismissed.json")).unwrap();
     assert!(matches!(
         dismissed,
-        WireEvent::OverlayDismissed { layer: 7, reason: OverlayDismissReason::Released }
+        WireEvent::OverlayDismissed {
+            layer: 7,
+            reason: OverlayDismissReason::Released
+        }
     ));
-    // The forward-compat contract artifact (LEDCube/cube#33): an
+    // The forward-compat contract artifact: an
     // `overlay.dismissed` carrying a `reason` token this build does not know
     // decodes strictly to `OverlayDismissReason::Unknown` — the same catch-all
     // libcube maps to, so both SDKs converge on one shape.
@@ -549,19 +606,28 @@ fn golden_wire_fixtures_decode() {
         serde_json::from_slice(&read("overlay_dismissed_unknown_reason.json")).unwrap();
     assert!(matches!(
         unknown,
-        WireEvent::OverlayDismissed { layer: 7, reason: OverlayDismissReason::Unknown }
+        WireEvent::OverlayDismissed {
+            layer: 7,
+            reason: OverlayDismissReason::Unknown
+        }
     ));
 
     // launch carries a TransitionSpec.
     let launch: Request = serde_json::from_slice(&read("transition_on_launch.json")).unwrap();
     match launch {
         Request::Launch { transition, .. } => {
-            assert_eq!(transition, Some(TransitionSpec { kind: TransitionKind::Cut, duration_ms: None }));
+            assert_eq!(
+                transition,
+                Some(TransitionSpec {
+                    kind: TransitionKind::Cut,
+                    duration_ms: None
+                })
+            );
         }
         other => panic!("expected launch, got {other:?}"),
     }
     // (The unknown-reason strict decode → `OverlayDismissReason::Unknown` is
-    //  also unit-tested in `src/backend/local.rs::tests`; LEDCube/cube#33 folded
+    //  also unit-tested in `src/backend/local.rs::tests`; folded
     //  the former R5.5 tolerant-recovery path into the proto enum's
     //  `#[serde(other)]` catch-all.)
 }

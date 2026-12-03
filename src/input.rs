@@ -201,11 +201,7 @@ impl Joystick {
     #[must_use]
     pub fn axis(&self, axis: Axis) -> f32 {
         let raw = self.axes.get(&axis).copied().unwrap_or(0.0);
-        if raw.abs() < self.deadzone {
-            0.0
-        } else {
-            raw
-        }
+        if raw.abs() < self.deadzone { 0.0 } else { raw }
     }
 
     /// The folded dpad direction (digital buttons + analog), or `None` if neutral.

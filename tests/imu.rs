@@ -78,7 +78,11 @@ fn up_face_is_the_face_whose_outward_normal_opposes_gravity() {
 fn up_face_is_stable_under_small_tilt() {
     let g = -Face::Top.outward_normal();
     let tilted = (g + Vec3::new(0.15, 0.0, 0.1)).normalize();
-    assert_eq!(cubekit::imu::up_face(tilted), Face::Top, "a small tilt keeps the up face");
+    assert_eq!(
+        cubekit::imu::up_face(tilted),
+        Face::Top,
+        "a small tilt keeps the up face"
+    );
 }
 
 // ── gravity / linear-acceleration split ──────────────────────────────────────
@@ -90,9 +94,19 @@ fn gravity_settles_to_the_down_unit_vector_at_rest() {
         s.update(REST, Vec3::ZERO, 0.01);
     }
     let g = s.gravity();
-    assert!((g.length() - 1.0).abs() < 0.05, "gravity is a unit vector, got {g:?}");
-    assert!(g.z < -0.9, "at rest with +z up, gravity points -z, got {g:?}");
-    assert!(s.acceleration().length() < 0.6, "no linear accel at rest, got {:?}", s.acceleration());
+    assert!(
+        (g.length() - 1.0).abs() < 0.05,
+        "gravity is a unit vector, got {g:?}"
+    );
+    assert!(
+        g.z < -0.9,
+        "at rest with +z up, gravity points -z, got {g:?}"
+    );
+    assert!(
+        s.acceleration().length() < 0.6,
+        "no linear accel at rest, got {:?}",
+        s.acceleration()
+    );
 }
 
 #[test]
@@ -103,15 +117,24 @@ fn transient_appears_in_linear_acceleration_not_gravity() {
     }
     let g_before = s.gravity();
     s.update(Vec3::new(8.0, 0.0, 9.81), Vec3::ZERO, 0.01);
-    assert!(s.acceleration().x > 3.0, "a lateral jolt shows up in acceleration()");
-    assert!((s.gravity() - g_before).length() < 0.1, "gravity barely moves on a transient");
+    assert!(
+        s.acceleration().x > 3.0,
+        "a lateral jolt shows up in acceleration()"
+    );
+    assert!(
+        (s.gravity() - g_before).length() < 0.1,
+        "gravity barely moves on a transient"
+    );
 }
 
 #[test]
 fn angular_velocity_reflects_the_gyro_reading() {
     let mut s = ImuState::new(Orientation::from_degrees(0.0, 0.0, 0.0));
     s.update(REST, Vec3::new(0.0, 0.0, 1.5), 0.01);
-    assert!((s.angular_velocity().z - 1.5).abs() < 0.2, "gyro z passes through");
+    assert!(
+        (s.angular_velocity().z - 1.5).abs() < 0.2,
+        "gyro z passes through"
+    );
 }
 
 // ── shake detection on recorded traces ───────────────────────────────────────
@@ -139,7 +162,10 @@ fn violent_motion_shakes() {
         s.update(Vec3::new(lateral, 0.0, 9.81), Vec3::ZERO, 0.01);
         shook |= s.shake().is_some();
     }
-    assert!(shook, "violent alternating motion should produce a ShakeEvent");
+    assert!(
+        shook,
+        "violent alternating motion should produce a ShakeEvent"
+    );
 }
 
 // ── fallback (no device) ─────────────────────────────────────────────────────
@@ -148,7 +174,10 @@ fn violent_motion_shakes() {
 fn fallback_is_unavailable_with_a_unit_gravity() {
     let s = ImuState::fallback();
     assert!(!s.available(), "the static fallback reports unavailable");
-    assert!((s.gravity().length() - 1.0).abs() < 1e-3, "fallback gravity is a unit vector");
+    assert!(
+        (s.gravity().length() - 1.0).abs() < 1e-3,
+        "fallback gravity is a unit vector"
+    );
     assert!(s.shake().is_none());
 }
 
@@ -179,7 +208,12 @@ impl App for ImuApp {
         s.available = imu.available();
         s.grav_len = imu.gravity().length();
         s.saw_frame = true;
-        let _ = (imu.acceleration(), imu.angular_velocity(), imu.up_face(), imu.shake());
+        let _ = (
+            imu.acceleration(),
+            imu.angular_velocity(),
+            imu.up_face(),
+            imu.shake(),
+        );
     }
 }
 
@@ -195,7 +229,9 @@ impl Backend for OneFrameThenStop {
             self.pending_accept = false;
             return vec![Event::PresentAccepted];
         }
-        self.script.pop_front().unwrap_or_else(|| vec![Event::Sigterm])
+        self.script
+            .pop_front()
+            .unwrap_or_else(|| vec![Event::Sigterm])
     }
     fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
         Vec::new()
@@ -217,13 +253,19 @@ fn frame_imu_is_available_through_the_loop() {
         primed: false,
         pending_accept: false,
     };
-    let info = AppInfo { name: "imu-test", ..AppInfo::defaults() };
+    let info = AppInfo {
+        name: "imu-test",
+        ..AppInfo::defaults()
+    };
     run_with_backend::<ImuApp, _>(info, backend).unwrap();
 
     let s = SEEN.lock().unwrap();
     assert!(s.saw_frame, "the app produced a frame");
     assert!(!s.available, "no IIO device on the dev host → unavailable");
-    assert!((s.grav_len - 1.0).abs() < 1e-2, "frame.imu().gravity() is a unit vector");
+    assert!(
+        (s.grav_len - 1.0).abs() < 1e-2,
+        "frame.imu().gravity() is a unit vector"
+    );
 }
 
 // ── face_up_rotation (handheld orientation, §8.2) ─────────────────────────────
@@ -289,9 +331,21 @@ fn face_up_rotation_is_r0_when_gravity_is_face_normal() {
 
     for face in Face::ALL {
         let n = face.outward_normal();
-        assert_eq!(face_up_rotation(-n, face), Rotation::R0, "{face:?} facing up");
-        assert_eq!(face_up_rotation(n, face), Rotation::R0, "{face:?} facing down");
-        assert_eq!(face_up_rotation(Vec3::ZERO, face), Rotation::R0, "{face:?} zero gravity");
+        assert_eq!(
+            face_up_rotation(-n, face),
+            Rotation::R0,
+            "{face:?} facing up"
+        );
+        assert_eq!(
+            face_up_rotation(n, face),
+            Rotation::R0,
+            "{face:?} facing down"
+        );
+        assert_eq!(
+            face_up_rotation(Vec3::ZERO, face),
+            Rotation::R0,
+            "{face:?} zero gravity"
+        );
     }
 }
 
@@ -304,13 +358,18 @@ fn face_up_rotation_is_scale_invariant_and_noise_stable() {
     let gravity = Vec3::new(0.05, -0.98, 0.1);
     let baseline = face_up_rotation(gravity, Face::Front);
     for scale in [0.1f32, 1.0, 9.81, 100.0] {
-        assert_eq!(face_up_rotation(gravity * scale, Face::Front), baseline, "scale {scale}");
+        assert_eq!(
+            face_up_rotation(gravity * scale, Face::Front),
+            baseline,
+            "scale {scale}"
+        );
     }
-    for noise in [
-        Vec3::new(0.02, 0.0, -0.03),
-        Vec3::new(-0.04, 0.01, 0.02),
-    ] {
-        assert_eq!(face_up_rotation(gravity + noise, Face::Front), baseline, "noise {noise:?}");
+    for noise in [Vec3::new(0.02, 0.0, -0.03), Vec3::new(-0.04, 0.01, 0.02)] {
+        assert_eq!(
+            face_up_rotation(gravity + noise, Face::Front),
+            baseline,
+            "noise {noise:?}"
+        );
     }
 }
 

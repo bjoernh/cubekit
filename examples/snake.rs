@@ -123,7 +123,10 @@ impl App for Snake {
 
     fn init(_ctx: &mut Ctx<SnakeParams>) -> anyhow::Result<Self> {
         // Start at the param default; the frame loop retunes the rate each frame.
-        Ok(Self { state: SnakeState::new(), stepper: StepAccumulator::new(6.0) })
+        Ok(Self {
+            state: SnakeState::new(),
+            stepper: StepAccumulator::new(6.0),
+        })
     }
 
     fn frame(&mut self, f: &mut Frame<SnakeParams>) {
@@ -192,7 +195,11 @@ const fn info() -> AppInfo {
         name: "snake",
         display_name: "Snake",
         category: Category::Game,
-        requires: Requires { inputs: &[Input::Joystick], sensors: &[], network: false },
+        requires: Requires {
+            inputs: &[Input::Joystick],
+            sensors: &[],
+            network: false,
+        },
         ..AppInfo::defaults()
     }
 }
@@ -250,7 +257,11 @@ mod tests {
         s.grow = 0;
         let start_face = s.body.front().unwrap().face();
         assert!(s.advance(), "crossing an edge is not a collision");
-        assert_ne!(s.body.front().unwrap().face(), start_face, "moved to an adjacent face");
+        assert_ne!(
+            s.body.front().unwrap().face(),
+            start_face,
+            "moved to an adjacent face"
+        );
     }
 
     /// A headless backend that runs `frames` iterations then asks to stop.
@@ -270,7 +281,7 @@ mod tests {
             }
             Vec::new()
         }
-        fn poll_input(&mut self) -> Vec<RawEvent> {
+        fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
             Vec::new()
         }
         fn present(&mut self, _strip: &Strip) {
@@ -285,8 +296,15 @@ mod tests {
 
     #[test]
     fn runs_through_the_loop_without_panicking() {
-        let info = AppInfo { name: "snake", ..AppInfo::defaults() };
-        let backend = Scripted { frames_left: 30, primed: false, pending_accept: false };
+        let info = AppInfo {
+            name: "snake",
+            ..AppInfo::defaults()
+        };
+        let backend = Scripted {
+            frames_left: 30,
+            primed: false,
+            pending_accept: false,
+        };
         cubekit::app::run_with_backend::<Snake, _>(info, backend).unwrap();
     }
 }

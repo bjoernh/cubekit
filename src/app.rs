@@ -17,7 +17,7 @@ use crate::params::{ParamStore, Params};
 use crate::persistence;
 use crate::render::space;
 use crate::render::{FaceView, Strip, Toast, ToastQueue};
-use crate::run::{clamp_dt, should_produce_frame, Action, RunState};
+use crate::run::{Action, RunState, clamp_dt, should_produce_frame};
 use crate::runtime::{
     EventDrain, EventSender, LifecycleState, PauseCauses, Resource, Runtime, Task,
 };
@@ -69,7 +69,11 @@ impl Requires {
     /// An empty requirement set (no inputs, no sensors, no network).
     #[must_use]
     pub const fn none() -> Self {
-        Self { inputs: &[], sensors: &[], network: false }
+        Self {
+            inputs: &[],
+            sensors: &[],
+            network: false,
+        }
     }
 }
 
@@ -177,7 +181,7 @@ pub trait App: Sized {
     /// (`overlay.dismissed`, SDS v7 §5.13, §6.1 — remediation R5.3). The app MUST
     /// stop presenting into `layer`; `reason` is why. A reason token this build
     /// does not recognise arrives as
-    /// [`cube_proto::event::OverlayDismissReason::Unknown`] (LEDCube/cube#33) —
+    /// [`cube_proto::event::OverlayDismissReason::Unknown`] —
     /// still stop presenting. Default: no-op. Delivered from the main loop as the
     /// matching lifecycle event is drained, before the next frame.
     fn on_overlay_dismissed(
@@ -512,7 +516,11 @@ fn apply_param_changes<P: Params>(
 /// The frame period for a target `fps` (clamped to a sane minimum so a zero or
 /// negative fps cannot produce a zero / infinite period).
 fn frame_period(fps: f32) -> Duration {
-    let fps = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
+    let fps = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        30.0
+    };
     Duration::from_secs_f32(1.0 / fps)
 }
 
@@ -702,7 +710,7 @@ pub fn run_with_backend_seeded<A: App, B: Backend>(
 /// environment (cubekit-spec §4) and run the app. A backend the table selects but
 /// that isn't compiled in is a startup error naming the feature.
 pub fn run_app<A: App>(info: AppInfo) -> anyhow::Result<()> {
-    use crate::backend::{select_backend, BackendKind};
+    use crate::backend::{BackendKind, select_backend};
 
     let backend_env = std::env::var("CUBE_BACKEND").ok();
     let host = std::env::var("CUBE_HOST").ok();
@@ -733,17 +741,25 @@ pub fn run_app<A: App>(info: AppInfo) -> anyhow::Result<()> {
             }
         }
         BackendKind::Local => {
-            #[cfg(feature = "local")]
+            #[cfg(all(feature = "local", target_os = "linux"))]
             {
                 let backend = crate::backend::local::LocalBackend::new(info.name)?;
                 run_with_backend::<A, _>(info, backend)
             }
-            #[cfg(not(feature = "local"))]
+            #[cfg(all(not(feature = "local"), target_os = "linux"))]
             {
                 let _ = info;
                 anyhow::bail!(
                     "the 'local' backend was selected but is not compiled in \
                      (enable the 'local' feature)"
+                )
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = info;
+                anyhow::bail!(
+                    "the 'local' backend is only available on Linux (on the cube); \
+                     use the 'remote' or 'fallback' backend on this platform"
                 )
             }
         }

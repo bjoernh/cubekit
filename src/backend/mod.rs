@@ -8,7 +8,7 @@
 #[cfg(feature = "fallback")]
 pub mod fallback;
 
-#[cfg(feature = "local")]
+#[cfg(all(feature = "local", target_os = "linux"))]
 pub mod local;
 
 #[cfg(feature = "remote")]

@@ -19,7 +19,7 @@
 
 use embedded_graphics::pixelcolor::Rgb565;
 
-use crate::topo::{Face, FacePos, Rotation, FACE_SIZE, STRIP_WIDTH};
+use crate::topo::{FACE_SIZE, Face, FacePos, Rotation, STRIP_WIDTH};
 
 use super::Strip;
 
@@ -170,7 +170,13 @@ impl Viewport {
     /// A viewport covering the whole of `face` with no rotation.
     #[must_use]
     pub const fn full_face(src: Rect, face: Face, filter: Filter) -> Viewport {
-        Viewport { src, face, dst: Rect::FACE, rotation: Rotation::R0, filter }
+        Viewport {
+            src,
+            face,
+            dst: Rect::FACE,
+            rotation: Rotation::R0,
+            filter,
+        }
     }
 }
 
@@ -190,9 +196,16 @@ impl ExternalSurface {
     /// Panics if either dimension is `0`.
     #[must_use]
     pub fn new(width: u32, height: u32) -> Self {
-        assert!(width > 0 && height > 0, "surface dimensions must be non-zero");
+        assert!(
+            width > 0 && height > 0,
+            "surface dimensions must be non-zero"
+        );
         let pixels = (width as usize) * (height as usize);
-        Self { width, height, buf: vec![0; pixels] }
+        Self {
+            width,
+            height,
+            buf: vec![0; pixels],
+        }
     }
 
     /// Width in pixels.
@@ -366,7 +379,13 @@ struct SpanWeights {
 impl SpanWeights {
     fn new(a: i64, len: i64, cells: u32) -> SpanWeights {
         let b = a + len.max(1);
-        SpanWeights { cell: a >> 8, end: ((b - 1) >> 8) + 1, a, b, cells }
+        SpanWeights {
+            cell: a >> 8,
+            end: ((b - 1) >> 8) + 1,
+            a,
+            b,
+            cells,
+        }
     }
 
     #[allow(
@@ -400,12 +419,18 @@ mod tests {
     #[test]
     fn rect_intersect_overlap_disjoint_and_contained() {
         let a = Rect::new(0, 0, 64, 64);
-        assert_eq!(a.intersect(Rect::new(32, 32, 64, 64)), Rect::new(32, 32, 32, 32));
+        assert_eq!(
+            a.intersect(Rect::new(32, 32, 64, 64)),
+            Rect::new(32, 32, 32, 32)
+        );
         assert!(a.intersect(Rect::new(64, 0, 8, 8)).is_empty());
         assert!(a.intersect(Rect::new(-8, -8, 8, 8)).is_empty());
         assert_eq!(a.intersect(Rect::new(8, 8, 4, 4)), Rect::new(8, 8, 4, 4));
         // Negative-origin rect intersecting the face keeps only the overlap.
-        assert_eq!(a.intersect(Rect::new(-8, -8, 16, 16)), Rect::new(0, 0, 8, 8));
+        assert_eq!(
+            a.intersect(Rect::new(-8, -8, 16, 16)),
+            Rect::new(0, 0, 8, 8)
+        );
     }
 
     #[test]
@@ -453,10 +478,16 @@ mod tests {
     fn put_lands_on_the_right_band_per_face() {
         let mut s = Strip::new();
         // Left is band 0 -> local (0,0) is strip (0,0).
-        s.put(FacePos::new(Face::Left, 0, 0).unwrap(), Rgb565::new(0, 63, 0));
+        s.put(
+            FacePos::new(Face::Left, 0, 0).unwrap(),
+            Rgb565::new(0, 63, 0),
+        );
         assert_eq!(s.get(0, 0), Rgb565::new(0, 63, 0));
         // Bottom is band 5 -> local (63,63) is strip (5*64+63, 63) = (383,63).
-        s.put(FacePos::new(Face::Bottom, 63, 63).unwrap(), Rgb565::new(0, 0, 31));
+        s.put(
+            FacePos::new(Face::Bottom, 63, 63).unwrap(),
+            Rgb565::new(0, 0, 31),
+        );
         assert_eq!(s.get(383, 63), Rgb565::new(0, 0, 31));
     }
 

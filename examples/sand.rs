@@ -55,7 +55,10 @@ impl App for Sand {
     type Params = SandParams;
 
     fn init(_ctx: &mut Ctx<SandParams>) -> anyhow::Result<Self> {
-        Ok(Self { grains: Vec::with_capacity(MAX_GRAINS), rng: Rng::new(0x1234_5678) })
+        Ok(Self {
+            grains: Vec::with_capacity(MAX_GRAINS),
+            rng: Rng::new(0x1234_5678),
+        })
     }
 
     fn frame(&mut self, f: &mut Frame<SandParams>) {
@@ -80,7 +83,9 @@ impl App for Sand {
             // A small tangent basis around `up` for lateral spread.
             let tangent = up.cross(Vec3::X).normalize_or(Vec3::Y);
             let bitangent = up.cross(tangent).normalize_or(Vec3::Z);
-            let pos = up * (EXTENT - 1.0) + tangent * (jx * EXTENT * 0.6) + bitangent * (jy * EXTENT * 0.6);
+            let pos = up * (EXTENT - 1.0)
+                + tangent * (jx * EXTENT * 0.6)
+                + bitangent * (jy * EXTENT * 0.6);
             let color = hsv(hue, 0.85, 1.0);
             self.grains.push(Particle::new(pos, Vec3::ZERO, color));
         }
@@ -136,7 +141,11 @@ const fn info() -> AppInfo {
         name: "sand",
         display_name: "Sand",
         category: Category::Animation,
-        requires: Requires { inputs: &[], sensors: &[Sensor::Imu], network: false },
+        requires: Requires {
+            inputs: &[],
+            sensors: &[Sensor::Imu],
+            network: false,
+        },
         ..AppInfo::defaults()
     }
 }
@@ -161,7 +170,12 @@ mod tests {
 
     impl Scripted {
         fn new(frames: u32) -> Self {
-            Self { events: VecDeque::new(), frames_left: frames, primed: false, pending_accept: false }
+            Self {
+                events: VecDeque::new(),
+                frames_left: frames,
+                primed: false,
+                pending_accept: false,
+            }
         }
     }
 
@@ -179,7 +193,7 @@ mod tests {
             }
             Vec::new()
         }
-        fn poll_input(&mut self) -> Vec<RawEvent> {
+        fn poll_input(&mut self) -> Vec<(u8, RawEvent)> {
             Vec::new()
         }
         fn present(&mut self, _strip: &Strip) {
@@ -195,9 +209,17 @@ mod tests {
     #[test]
     fn grains_stay_inside_the_cube() {
         // A grain pushed hard past a wall must be clamped onto the shell.
-        let mut g = Particle::new(Vec3::new(0.0, 0.0, EXTENT + 50.0), Vec3::new(0.0, 0.0, 200.0), Rgb565::WHITE);
+        let mut g = Particle::new(
+            Vec3::new(0.0, 0.0, EXTENT + 50.0),
+            Vec3::new(0.0, 0.0, 200.0),
+            Rgb565::WHITE,
+        );
         constrain_to_cube(&mut g, 0.25);
-        assert!(g.pos.z.abs() <= EXTENT + 1e-3, "z clamped onto the shell: {}", g.pos.z);
+        assert!(
+            g.pos.z.abs() <= EXTENT + 1e-3,
+            "z clamped onto the shell: {}",
+            g.pos.z
+        );
         assert!(g.vel.z <= 0.0, "outward velocity reflected inward");
     }
 
@@ -207,12 +229,18 @@ mod tests {
         // A loud high band picks a hue further around the wheel than a low one.
         let low = dominant_band_hue(&[1.0, 0.0, 0.0, 0.0]);
         let high = dominant_band_hue(&[0.0, 0.0, 0.0, 1.0]);
-        assert!(high > low, "a higher dominant band shifts the hue further: {low} !< {high}");
+        assert!(
+            high > low,
+            "a higher dominant band shifts the hue further: {low} !< {high}"
+        );
     }
 
     #[test]
     fn runs_a_burst_of_frames_and_accumulates_grains() {
-        let info = AppInfo { name: "sand", ..AppInfo::defaults() };
+        let info = AppInfo {
+            name: "sand",
+            ..AppInfo::defaults()
+        };
         // The smoke test drives the real app through the loop; it must not panic
         // and must leave grains on the field afterwards. We can't read the app
         // back out, so we assert the loop completes cleanly.

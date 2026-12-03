@@ -20,13 +20,13 @@
 
 use std::collections::VecDeque;
 use std::f32::consts::PI;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use arc_swap::ArcSwap;
 use cpal::traits::HostTrait;
-use rustfft::{num_complex::Complex, FftPlanner};
+use rustfft::{FftPlanner, num_complex::Complex};
 
 /// The analysis configuration passed to `ctx.audio_capture(..)` (§8.3).
 ///
@@ -47,7 +47,12 @@ pub struct AudioAnalysis {
 
 impl Default for AudioAnalysis {
     fn default() -> Self {
-        Self { bands: 16, beat_detection: false, fft_size: 1024, smoothing: 0.6 }
+        Self {
+            bands: 16,
+            beat_detection: false,
+            fft_size: 1024,
+            smoothing: 0.6,
+        }
     }
 }
 
@@ -76,7 +81,12 @@ pub struct AudioSnapshot {
 impl AudioSnapshot {
     /// A silent snapshot of the right shape: zeroed level and `bands` zeros.
     fn silent(bands: usize) -> Self {
-        Self { rms: 0.0, peak: 0.0, bands: vec![0.0; bands], beat: None }
+        Self {
+            rms: 0.0,
+            peak: 0.0,
+            bands: vec![0.0; bands],
+            beat: None,
+        }
     }
 }
 
@@ -202,7 +212,12 @@ impl Analyzer {
         self.prev_mag.copy_from_slice(&mag);
         self.windows_seen += 1;
 
-        AudioSnapshot { rms, peak, bands: self.smoothed.clone(), beat }
+        AudioSnapshot {
+            rms,
+            peak,
+            bands: self.smoothed.clone(),
+            beat,
+        }
     }
 
     /// Adaptive spectral-flux onset detector. Returns `Some(Beat)` on the window
@@ -311,12 +326,22 @@ impl AudioCapture {
         // capture thread.
         let device = cpal::default_host().default_input_device();
         let Some(device) = device else {
-            return Self { latest, available: false, stop, thread: None };
+            return Self {
+                latest,
+                available: false,
+                stop,
+                thread: None,
+            };
         };
 
         let thread = capture_thread(device, cfg, Arc::clone(&latest), Arc::clone(&stop));
         let available = thread.is_some();
-        Self { latest, available, stop, thread }
+        Self {
+            latest,
+            available,
+            stop,
+            thread,
+        }
     }
 
     /// The most recent snapshot. Initially a silent snapshot whose `bands` length
@@ -394,14 +419,20 @@ fn run_capture(
     }
 
     let stream = match supported.sample_format() {
-        cpal::SampleFormat::F32 => build!(f32, |c: &[f32]| {
-            c.iter().sum::<f32>() / c.len() as f32
-        }),
+        cpal::SampleFormat::F32 => {
+            build!(f32, |c: &[f32]| { c.iter().sum::<f32>() / c.len() as f32 })
+        }
         cpal::SampleFormat::I16 => build!(i16, |c: &[i16]| {
-            c.iter().map(|&s| f32::from(s) / f32::from(i16::MAX)).sum::<f32>() / c.len() as f32
+            c.iter()
+                .map(|&s| f32::from(s) / f32::from(i16::MAX))
+                .sum::<f32>()
+                / c.len() as f32
         }),
         cpal::SampleFormat::U16 => build!(u16, |c: &[u16]| {
-            c.iter().map(|&s| (f32::from(s) - 32_768.0) / 32_768.0).sum::<f32>() / c.len() as f32
+            c.iter()
+                .map(|&s| (f32::from(s) - 32_768.0) / 32_768.0)
+                .sum::<f32>()
+                / c.len() as f32
         }),
         _ => {
             tracing::warn!(target: "cubekit::audio", "unsupported input sample format");

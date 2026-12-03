@@ -2,7 +2,7 @@
 resolver = "2"
 members = [".", "cubekit-macros"]
 # The packaging template under templates/ is a standalone app skeleton, not part
-# of the SDK workspace (it depends on cubekit as an external git/path dep).
+# of the SDK workspace (it depends on cubekit as an external crates.io dep).
 exclude = ["templates"]
 
 [workspace.package]
@@ -10,6 +10,8 @@ edition = "2024"
 rust-version = "1.93"
 license = "MIT"
 authors = ["Bjoern Hauffe"]
+repository = "https://github.com/bjoernh/cubekit"
+homepage = "https://github.com/bjoernh/cubekit"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -25,26 +27,30 @@ needless_pass_by_value = "allow"
 
 [package]
 name = "cubekit"
-version = "0.4.2"
+version = "0.5.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Rust-native app SDK for LED Cube 2.0 (v6-only)."
+repository.workspace = true
+homepage.workspace = true
+description = "Rust-native app SDK for LED Cube 2.0: render, params, input, audio and lifecycle on top of the cubed v6 protocol."
+readme = "README.md"
+keywords = ["led-cube", "sdk", "embedded-graphics", "led", "raspberry-pi"]
+categories = ["graphics", "embedded", "hardware-support"]
+exclude = ["templates/", ".forgejo/", ".github/"]
 
 [lints]
 workspace = true
 
 [dependencies]
-# The cube-* crates live in the core repo (LEDCube/cube). They are consumed
-# over git — NOT via path — so cubekit itself works as a git dependency of
-# standalone app repos (cubekit-spec §11.2). Keep `rev` in lockstep with the
-# core pin in the cube-system manifest.toml.
-# Hacking core + cubekit together? Add an uncommitted [patch] — see README.
-cube-proto = { git = "https://git.64b.de/LEDCube/cube", rev = "08298c4c89a9afe290c41098ad212c9937e65c0c"}
-cube-config = { git = "https://git.64b.de/LEDCube/cube", rev = "08298c4c89a9afe290c41098ad212c9937e65c0c"}
-cube-presets = { git = "https://git.64b.de/LEDCube/cube", rev = "08298c4c89a9afe290c41098ad212c9937e65c0c"}
-cubekit-macros = { path = "cubekit-macros", version = "0.1.0" }
+# Wire-protocol / config / preset crates, shared with the cubed daemon
+# (https://github.com/bjoernh/cube-proto). Hacking them together with cubekit?
+# Add a `[patch.crates-io]` override — see the README.
+cube-proto = "0.2"
+cube-config = "0.2"
+cube-presets = "0.2"
+cubekit-macros = { path = "cubekit-macros", version = "0.5.0" }
 
 tokio = { version = "1", features = ["rt", "macros", "sync", "time", "net", "io-util", "signal"] }
 arc-swap = "1"
@@ -63,7 +69,6 @@ chrono = { version = "0.4", default-features = false, features = ["now"] }
 semver = "1"
 
 # Optional, feature-gated dependencies.
-tokio-seqpacket = { version = "0.8", optional = true }
 nix = { version = "0.29", features = ["fs", "mman", "socket", "uio"], optional = true }
 winit = { version = "0.30", optional = true }
 softbuffer = { version = "0.4", optional = true }
@@ -83,18 +88,15 @@ tokio = { version = "1", features = ["test-util", "macros", "rt"] }
 name = "sand"
 required-features = ["audio"]
 
+# The production `local` backend talks SOCK_SEQPACKET to cubed, which only
+# exists on Linux. Keeping its dependency Linux-only lets the default feature set
+# build on macOS/Windows too (where only `remote` and `fallback` are usable).
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio-seqpacket = { version = "0.8", optional = true }
+
 [features]
 default = ["local", "remote", "fallback", "audio"]
 local = ["dep:tokio-seqpacket", "dep:nix"]
 remote = ["dep:nix", "dep:base64", "dep:gilrs"]
 fallback = ["dep:winit", "dep:softbuffer", "dep:gilrs"]
 audio = ["dep:cpal", "dep:rustfft"]
-
-# WAVE R5 (uncommitted, local-only): build/test cubekit against the LOCAL core
-# checkout's cube-proto (core HEAD 78822f0 — the R4 additions: buffer.release
-# `layer`, `Capabilities`, six `TransitionKind`s). The `rev` pin above is left at
-# the locked b2d9dc47 because 78822f0 lives only on a local integration branch
-# that the (unauthenticated) https remote cannot fetch; this `[patch]` supplies
-# the newer code by path. When core#32 merges and 78822f0 is reachable, bump the
-# three `rev = ...` lines to it and DROP this patch. Do NOT commit this patch
-# (machine-specific path) — it is the README's "hacking core + cubekit" seam.

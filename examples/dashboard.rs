@@ -8,8 +8,8 @@
 
 use std::time::Duration;
 
-use embedded_graphics::mono_font::ascii::FONT_6X10;
 use embedded_graphics::mono_font::MonoTextStyle;
+use embedded_graphics::mono_font::ascii::FONT_6X10;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
@@ -72,7 +72,10 @@ impl App for Dashboard {
             Ok::<_, anyhow::Error>(LoadStat { sample })
         });
 
-        Ok(Self { load, last_sample_seen: 0 })
+        Ok(Self {
+            load,
+            last_sample_seen: 0,
+        })
     }
 
     fn frame(&mut self, f: &mut Frame<DashboardParams>) {
@@ -104,9 +107,15 @@ impl App for Dashboard {
         let sample_line = format!("load  {sample}");
         let frame_line = format!("frame {frame_index}");
 
-        Text::new(&theme_line, Point::new(2, 10), style).draw(&mut face).ok();
-        Text::new(&sample_line, Point::new(2, 24), style).draw(&mut face).ok();
-        Text::new(&frame_line, Point::new(2, 38), style).draw(&mut face).ok();
+        Text::new(&theme_line, Point::new(2, 10), style)
+            .draw(&mut face)
+            .ok();
+        Text::new(&sample_line, Point::new(2, 24), style)
+            .draw(&mut face)
+            .ok();
+        Text::new(&frame_line, Point::new(2, 38), style)
+            .draw(&mut face)
+            .ok();
     }
 }
 
