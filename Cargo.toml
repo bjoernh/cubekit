@@ -69,7 +69,6 @@ chrono = { version = "0.4", default-features = false, features = ["now"] }
 semver = "1"
 
 # Optional, feature-gated dependencies.
-tokio-seqpacket = { version = "0.8", optional = true }
 nix = { version = "0.29", features = ["fs", "mman", "socket", "uio"], optional = true }
 winit = { version = "0.30", optional = true }
 softbuffer = { version = "0.4", optional = true }
@@ -88,6 +87,12 @@ tokio = { version = "1", features = ["test-util", "macros", "rt"] }
 [[example]]
 name = "sand"
 required-features = ["audio"]
+
+# The production `local` backend talks SOCK_SEQPACKET to cubed, which only
+# exists on Linux. Keeping its dependency Linux-only lets the default feature set
+# build on macOS/Windows too (where only `remote` and `fallback` are usable).
+[target.'cfg(target_os = "linux")'.dependencies]
+tokio-seqpacket = { version = "0.8", optional = true }
 
 [features]
 default = ["local", "remote", "fallback", "audio"]

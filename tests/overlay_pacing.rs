@@ -15,7 +15,7 @@
 //!   * `launch`/`focus` carry a `TransitionSpec` on the wire (R5.8/R5.9).
 //!   * the R4.3 golden wire fixtures decode to the expected shapes (R5.9).
 
-#![cfg(feature = "local")]
+#![cfg(all(feature = "local", target_os = "linux"))]
 
 use std::collections::BTreeMap;
 use std::os::fd::OwnedFd;

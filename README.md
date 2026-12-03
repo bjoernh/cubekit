@@ -73,7 +73,7 @@ input/output capability can disable defaults and opt back in selectively.
 
 | Feature    | Default | Enables |
 |------------|:-------:|---------|
-| `local`    | on | The local execution backend (production: on-cube, supervised by `cubed` over a seqpacket socket). Pulls in `tokio-seqpacket` and `nix`. |
+| `local`    | on | The local execution backend (production: on-cube, supervised by `cubed` over a seqpacket socket). **Linux only** — on macOS/Windows the feature compiles to nothing and selecting the backend reports an error. Pulls in `tokio-seqpacket` (Linux) and `nix`. |
 | `remote`   | on | The remote execution backend (dev: another machine on the LAN, talking to `cubed` over the admin socket + UDP frames). Pulls in `nix`. |
 | `fallback` | on | The fallback desktop backend for development without `cubed`/DRM/a Pi: a `winit` window rendered via `softbuffer`, plus `gilrs` for joystick input and the fallback admin socket. |
 | `audio`    | on | App-local audio capture and analysis via `cpal` and `rustfft` (FFT-based band/level helpers for visualizers). |

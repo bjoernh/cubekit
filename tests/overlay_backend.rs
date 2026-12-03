@@ -22,7 +22,7 @@
 //! present_overlay,release_overlay}` and `run::Event::OverlayDismissed`) does
 //! not exist yet — this file must fail to compile until GREEN adds it.
 
-#![cfg(feature = "local")]
+#![cfg(all(feature = "local", target_os = "linux"))]
 
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::{Arc, Mutex};

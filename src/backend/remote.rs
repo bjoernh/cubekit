@@ -478,6 +478,11 @@ async fn setup(admin_path: &std::path::Path, frame_addr: &str, name: &str) -> an
     let udp = tokio::net::UdpSocket::bind("0.0.0.0:0")
         .await
         .context("binding the UDP frame socket")?;
+    // A CUBF datagram (header + one RGB565 frame) is ~48 KiB. macOS caps a UDP
+    // send at the socket's send-buffer size (default `net.inet.udp.maxdgram` =
+    // 9216), so frames from a Mac fail with EMSGSIZE unless the buffer is
+    // raised. Harmless on Linux, where it just enlarges the send queue.
+    raise_send_buffer(&udp);
     udp.connect(frame_addr)
         .await
         .with_context(|| format!("connecting the UDP frame socket to {frame_addr}"))?;
@@ -870,5 +875,18 @@ fn gilrs_axis(axis: gilrs::Axis) -> Option<Axis> {
         G::LeftZ => Some(Axis::TriggerLeftAnalog),
         G::RightZ => Some(Axis::TriggerRightAnalog),
         _ => None,
+    }
+}
+
+/// Send-buffer size for the UDP frame socket: room for several full CUBF
+/// datagrams. See the call site for why this matters on macOS.
+const FRAME_SOCKET_SNDBUF: usize = 256 * 1024;
+
+/// Best-effort `SO_SNDBUF` raise; a failure is logged, not fatal (oversize
+/// sends then surface as the existing "sending a CUBF datagram failed" warning).
+fn raise_send_buffer(udp: &tokio::net::UdpSocket) {
+    use nix::sys::socket::{setsockopt, sockopt::SndBuf};
+    if let Err(e) = setsockopt(udp, SndBuf, &FRAME_SOCKET_SNDBUF) {
+        tracing::warn!(error = %e, "raising the UDP frame socket send buffer failed");
     }
 }

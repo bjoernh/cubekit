@@ -6,7 +6,7 @@
 //! sealed), then a steady loop that records `present`s and emits scripted
 //! events on demand. The tests drive a real [`LocalBackend`] against it.
 
-#![cfg(feature = "local")]
+#![cfg(all(feature = "local", target_os = "linux"))]
 
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicUsize, Ordering};

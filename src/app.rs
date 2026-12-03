@@ -741,17 +741,25 @@ pub fn run_app<A: App>(info: AppInfo) -> anyhow::Result<()> {
             }
         }
         BackendKind::Local => {
-            #[cfg(feature = "local")]
+            #[cfg(all(feature = "local", target_os = "linux"))]
             {
                 let backend = crate::backend::local::LocalBackend::new(info.name)?;
                 run_with_backend::<A, _>(info, backend)
             }
-            #[cfg(not(feature = "local"))]
+            #[cfg(all(not(feature = "local"), target_os = "linux"))]
             {
                 let _ = info;
                 anyhow::bail!(
                     "the 'local' backend was selected but is not compiled in \
                      (enable the 'local' feature)"
+                )
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = info;
+                anyhow::bail!(
+                    "the 'local' backend is only available on Linux (on the cube); \
+                     use the 'remote' or 'fallback' backend on this platform"
                 )
             }
         }
