@@ -1,18 +1,22 @@
 //! Proc-macros for cubekit.
 //!
+//! - `#[cubekit::main]` turns `fn main` into the app entry point: it answers the
+//!   `--cubekit-emit-{schema,manifest,systemd}` metadata flags, then selects a
+//!   backend and runs the app.
 //! - `#[derive(ParamEnum)]` turns a fieldless enum into a schema `enum`
 //!   parameter (variants, round-trip, `Default` = first variant).
 //! - `#[derive(Params)]` turns a struct annotated with `#[params(...)]` /
 //!   per-field `#[param(...)]` into a [`cubekit::params::Params`] impl plus a
 //!   `Default` built from the declared defaults.
 //!
-//! (`#[cubekit::main]` is added in a later phase.)
+//! Apps use these through the `cubekit` re-exports, not by depending on this
+//! crate directly.
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
 use syn::{
-    Data, DeriveInput, Expr, Fields, Ident, ItemFn, LitInt, LitStr, Token, Type, Path,
+    Data, DeriveInput, Expr, Fields, Ident, ItemFn, LitInt, LitStr, Path, Token, Type,
     parse::{Parse, ParseStream},
     parse_macro_input,
     spanned::Spanned,
@@ -346,9 +350,7 @@ fn parse_field(field: &syn::Field) -> syn::Result<FieldInfo> {
     let default = default.ok_or_else(|| {
         syn::Error::new(
             field.span(),
-            format!(
-                "field `{ident}` is missing the required `default` in #[param(default = ...)]"
-            ),
+            format!("field `{ident}` is missing the required `default` in #[param(default = ...)]"),
         )
     })?;
 
@@ -424,7 +426,9 @@ fn param_type_tokens(kind: FieldKind) -> TokenStream2 {
     match kind {
         FieldKind::Bool => quote! { ::cubekit::__private::cube_config::ParamType::Bool },
         FieldKind::Int => quote! { ::cubekit::__private::cube_config::ParamType::Int },
-        FieldKind::Float32 | FieldKind::Float64 => quote! { ::cubekit::__private::cube_config::ParamType::Float },
+        FieldKind::Float32 | FieldKind::Float64 => {
+            quote! { ::cubekit::__private::cube_config::ParamType::Float }
+        }
         FieldKind::Str => quote! { ::cubekit::__private::cube_config::ParamType::String },
         FieldKind::Enum => quote! { ::cubekit::__private::cube_config::ParamType::Enum },
         FieldKind::Color => quote! { ::cubekit::__private::cube_config::ParamType::Color },
@@ -455,7 +459,9 @@ fn to_param_value(kind: FieldKind, expr: &TokenStream2) -> TokenStream2 {
             quote! { ::cubekit::__private::cube_proto::ParamValue::Float(f64::from(#expr)) }
         }
         FieldKind::Float64 => quote! { ::cubekit::__private::cube_proto::ParamValue::Float(#expr) },
-        FieldKind::Str => quote! { ::cubekit::__private::cube_proto::ParamValue::String((#expr).clone()) },
+        FieldKind::Str => {
+            quote! { ::cubekit::__private::cube_proto::ParamValue::String((#expr).clone()) }
+        }
         FieldKind::Enum => {
             quote! {
                 ::cubekit::__private::cube_proto::ParamValue::Enum(
@@ -482,8 +488,12 @@ fn schema_scalar(kind: FieldKind, expr: &Expr) -> TokenStream2 {
                 i64::try_from(#expr_ts).expect("integer parameter value out of i64 range")
             )
         },
-        FieldKind::Float32 => quote! { ::cubekit::__private::cube_proto::ParamValue::Float(f64::from(#expr_ts as f32)) },
-        FieldKind::Float64 => quote! { ::cubekit::__private::cube_proto::ParamValue::Float(#expr_ts as f64) },
+        FieldKind::Float32 => {
+            quote! { ::cubekit::__private::cube_proto::ParamValue::Float(f64::from(#expr_ts as f32)) }
+        }
+        FieldKind::Float64 => {
+            quote! { ::cubekit::__private::cube_proto::ParamValue::Float(#expr_ts as f64) }
+        }
         // String literal defaults (`"..."`) are `&str`; coerce to `String`.
         FieldKind::Str => quote! {
             ::cubekit::__private::cube_proto::ParamValue::String(::std::string::ToString::to_string(&(#expr_ts)))
