@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::sync::{LazyLock, Mutex};
 
-use cubekit::app::{run_with_backend, App, AppInfo, Ctx, Frame};
+use cubekit::app::{App, AppInfo, Ctx, Frame, run_with_backend};
 use cubekit::backend::Backend;
 use cubekit::input::RawEvent;
 use cubekit::render::Strip;
@@ -101,21 +101,28 @@ fn main_loop_primes_then_pauses_resumes_and_stops() {
 
     let backend = ScriptedBackend {
         script: VecDeque::from(vec![
-            vec![],                  // priming: render+present before focus
-            vec![Event::FocusLost],  // pause
+            vec![],                   // priming: render+present before focus
+            vec![Event::FocusLost],   // pause
             vec![Event::FocusGained], // resume
-            vec![Event::Sigterm],    // pause-before-stop, then stop
+            vec![Event::Sigterm],     // pause-before-stop, then stop
         ]),
         first_present_done: false,
         pending_accept: false,
     };
 
-    let info = AppInfo { name: "loop-test", ..AppInfo::defaults() };
+    let info = AppInfo {
+        name: "loop-test",
+        ..AppInfo::defaults()
+    };
     run_with_backend::<TestApp, _>(info, backend).unwrap();
 
     let s = SHARED.lock().unwrap();
     assert_eq!(s.init, 1, "init runs once");
-    assert_eq!(s.hooks, ["pause", "resume", "pause", "stop"], "hook edge sequence");
+    assert_eq!(
+        s.hooks,
+        ["pause", "resume", "pause", "stop"],
+        "hook edge sequence"
+    );
     assert!(s.presents >= 1, "priming presented at least once");
     assert!(
         s.frames_at_first_pause.unwrap_or(0) >= 1,

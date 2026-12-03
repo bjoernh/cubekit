@@ -108,7 +108,10 @@ impl ToastQueue {
 
     /// Enqueue a toast.
     pub fn push(&mut self, toast: Toast) {
-        self.entries.push(Entry { toast, started: None });
+        self.entries.push(Entry {
+            toast,
+            started: None,
+        });
     }
 
     /// Whether no toasts remain.
@@ -122,11 +125,10 @@ impl ToastQueue {
     /// not already started), and return it. Returns `None` when nothing is queued.
     pub fn update(&mut self, now: Duration) -> Option<&Toast> {
         // Drop the currently visible toast if its display duration has elapsed.
-        if let Some(pos) = self
-            .entries
-            .iter()
-            .position(|e| e.started.is_some_and(|started| now >= started + e.toast.duration))
-        {
+        if let Some(pos) = self.entries.iter().position(|e| {
+            e.started
+                .is_some_and(|started| now >= started + e.toast.duration)
+        }) {
             self.entries.remove(pos);
         }
 

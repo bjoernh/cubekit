@@ -67,7 +67,10 @@ pub fn splat_weights(p: Vec3) -> Vec<(FacePos, f32)> {
     let y0 = fy.floor();
     let tx = fx - x0;
     let ty = fy - y0;
-    #[allow(clippy::cast_possible_truncation, reason = "floor of a 0..=63 coord fits i32")]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "floor of a 0..=63 coord fits i32"
+    )]
     let (ix0, iy0) = (x0 as i32, y0 as i32);
 
     // The four bilinear taps and their weights.
@@ -123,7 +126,9 @@ pub fn splat_3d(strip: &mut Strip, p: Vec3, color: Rgb565, _radius: f32) {
                 clippy::cast_sign_loss,
                 reason = "value is rounded and clamped to 0..=maxv before the cast"
             )]
-            let v = (f32::from(existing) + ch * w).round().clamp(0.0, f32::from(maxv)) as u8;
+            let v = (f32::from(existing) + ch * w)
+                .round()
+                .clamp(0.0, f32::from(maxv)) as u8;
             v
         };
         strip.pixels_mut()[idx] = Rgb565::new(
@@ -168,7 +173,12 @@ impl Particle {
     /// A particle at `pos` with velocity `vel` and `color`, age 0.
     #[must_use]
     pub fn new(pos: Vec3, vel: Vec3, color: Rgb565) -> Self {
-        Self { pos, vel, color, age: 0.0 }
+        Self {
+            pos,
+            vel,
+            color,
+            age: 0.0,
+        }
     }
 }
 
@@ -183,7 +193,10 @@ impl Particles {
     /// A system holding at most `capacity` particles.
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
-        Self { items: Vec::with_capacity(capacity), capacity }
+        Self {
+            items: Vec::with_capacity(capacity),
+            capacity,
+        }
     }
 
     /// Try to add a particle; returns `false` (and drops it) if at capacity.

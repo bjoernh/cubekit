@@ -70,7 +70,11 @@ pub fn emit_manifest(info: &AppInfo) -> String {
     // unparseable version falls back to `0.0.0`.
     let version = Version::parse(info.version).unwrap_or_else(|_| Version::new(0, 0, 0));
 
-    let Requires { inputs, sensors, network } = info.requires;
+    let Requires {
+        inputs,
+        sensors,
+        network,
+    } = info.requires;
 
     let manifest = Manifest {
         app: AppSection {
@@ -107,10 +111,15 @@ pub fn emit_manifest(info: &AppInfo) -> String {
             cubekit: Some(VersionReq::parse(&cubekit_version_req()).unwrap_or(VersionReq::STAR)),
             cubego: None,
             inputs: inputs.iter().map(|i| input_token(*i).to_owned()).collect(),
-            sensors: sensors.iter().map(|s| sensor_token(*s).to_owned()).collect(),
+            sensors: sensors
+                .iter()
+                .map(|s| sensor_token(*s).to_owned())
+                .collect(),
             network,
         }),
-        power: Some(PowerSection { idle_blank: info.idle_blank }),
+        power: Some(PowerSection {
+            idle_blank: info.idle_blank,
+        }),
         // Emit `[overlay] provides = true` only when the app declares it, so
         // `cubed` grants the overlay capability (SDS v7 §5.13, R2.4/R5.3). Omit
         // the table otherwise (≡ `provides = false`).

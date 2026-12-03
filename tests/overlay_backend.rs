@@ -147,7 +147,13 @@ async fn run_mock(
     for _ in 0..3 {
         let (bytes, fd) = recv_with_fd(&conn).await.unwrap();
         let req: Request = serde_json::from_slice(&bytes).unwrap();
-        let Request::BufferRegister { id, buffer_id, format, .. } = req else {
+        let Request::BufferRegister {
+            id,
+            buffer_id,
+            format,
+            ..
+        } = req
+        else {
             panic!("expected buffer.register, got {req:?}");
         };
         record_buffer(&state, buffer_id, format, fd.as_ref());
@@ -194,12 +200,22 @@ async fn handle_steady(
             }
         }
         // The overlay's own ARGB8888 buffer (separate from the base ring).
-        Request::BufferRegister { id, buffer_id, format, .. } => {
+        Request::BufferRegister {
+            id,
+            buffer_id,
+            format,
+            ..
+        } => {
             record_buffer(state, buffer_id, format, fd.as_ref());
             send_resp(conn, ok_with(id, None)).await;
         }
         // Both base and overlay presents land here; `layer` distinguishes them.
-        Request::Present { seq, buffer_id, layer, .. } => {
+        Request::Present {
+            seq,
+            buffer_id,
+            layer,
+            ..
+        } => {
             state.lock().unwrap().presents.push((seq, buffer_id, layer));
         }
         Request::OverlayRelease { id, layer } => {
@@ -224,7 +240,11 @@ fn record_buffer(
     fd: Option<&OwnedFd>,
 ) {
     let sealed = fd.is_some_and(seals_present);
-    state.lock().unwrap().buffers.push((buffer_id, format, sealed));
+    state
+        .lock()
+        .unwrap()
+        .buffers
+        .push((buffer_id, format, sealed));
 }
 
 // ── mock I/O helpers ─────────────────────────────────────────────────────────
@@ -252,7 +272,9 @@ fn err(id: u64, code: CubeErrno) -> Response {
 }
 
 async fn send_resp(conn: &UnixSeqpacket, resp: Response) {
-    conn.send(&serde_json::to_vec(&resp).unwrap()).await.unwrap();
+    conn.send(&serde_json::to_vec(&resp).unwrap())
+        .await
+        .unwrap();
 }
 
 async fn send_event(conn: &UnixSeqpacket, ev: &WireEvent) {
@@ -300,8 +322,7 @@ async fn recv_with_fd(conn: &UnixSeqpacket) -> Result<(Vec<u8>, Option<OwnedFd>)
 }
 
 fn seals_present(fd: &OwnedFd) -> bool {
-    let required =
-        (SealFlag::F_SEAL_SHRINK | SealFlag::F_SEAL_GROW | SealFlag::F_SEAL_SEAL).bits();
+    let required = (SealFlag::F_SEAL_SHRINK | SealFlag::F_SEAL_GROW | SealFlag::F_SEAL_SEAL).bits();
     match fcntl(fd.as_raw_fd(), FcntlArg::F_GET_SEALS) {
         Ok(bits) => (bits & required) == required,
         Err(_) => false,
@@ -342,7 +363,10 @@ fn modal_overlay_acquire_present_input_dismiss_release() {
     let layer = backend
         .acquire_overlay(OverlayInputMode::Modal, None)
         .expect("overlay.acquire should succeed");
-    assert_eq!(layer, OVERLAY_LAYER, "acquire returns the daemon-assigned layer id");
+    assert_eq!(
+        layer, OVERLAY_LAYER,
+        "acquire returns the daemon-assigned layer id"
+    );
     assert!(
         wait_until(
             || mock.state.lock().unwrap().overlay_acquires == vec![Some(OverlayInputMode::Modal)],
@@ -382,8 +406,15 @@ fn modal_overlay_acquire_present_input_dismiss_release() {
             .find(|&&(id, _, _)| id == buffer_id)
             .copied()
             .expect("the presented overlay buffer was registered");
-        assert_eq!(buf.1, Format::Argb8888, "overlay buffers are ARGB8888 (SDS v7 §5.13)");
-        assert!(buf.2, "the overlay memfd is SHRINK|GROW|SEAL sealed, like base buffers");
+        assert_eq!(
+            buf.1,
+            Format::Argb8888,
+            "overlay buffers are ARGB8888 (SDS v7 §5.13)"
+        );
+        assert!(
+            buf.2,
+            "the overlay memfd is SHRINK|GROW|SEAL sealed, like base buffers"
+        );
     }
 
     // 3) Modal input is readable while the overlay is up: a controller press
@@ -398,7 +429,9 @@ fn modal_overlay_acquire_present_input_dismiss_release() {
     });
     assert!(
         wait_until(
-            || backend.poll_input().contains(&(0, RawEvent::Button(Button::A, true))),
+            || backend
+                .poll_input()
+                .contains(&(0, RawEvent::Button(Button::A, true))),
             Duration::from_secs(2),
         ),
         "input must reach the app while its modal overlay is shown"
@@ -411,10 +444,12 @@ fn modal_overlay_acquire_present_input_dismiss_release() {
     });
     assert!(
         wait_until(
-            || backend.poll_events().contains(&cubekit::run::Event::OverlayDismissed {
-                layer: OVERLAY_LAYER,
-                reason: OverlayDismissReason::FocusLost,
-            }),
+            || backend
+                .poll_events()
+                .contains(&cubekit::run::Event::OverlayDismissed {
+                    layer: OVERLAY_LAYER,
+                    reason: OverlayDismissReason::FocusLost,
+                }),
             Duration::from_secs(2),
         ),
         "overlay.dismissed {{ layer, reason }} must surface as run::Event::OverlayDismissed"
@@ -438,7 +473,9 @@ fn modal_overlay_acquire_present_input_dismiss_release() {
 /// backend surfaces it as an error, not a panic.
 #[test]
 fn overlay_acquire_without_capability_is_rejected() {
-    let mock = Mock::start(MockConfig { overlay_acquire_eperm: true });
+    let mock = Mock::start(MockConfig {
+        overlay_acquire_eperm: true,
+    });
     let mut backend = mock.backend().expect("connect against the v6 mock");
 
     let err = backend

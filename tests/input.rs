@@ -1,7 +1,9 @@
 //! Phase 7 red tests for `cubekit::input` (cubekit-spec §8.1).
 #![allow(clippy::float_cmp)]
 
-use cubekit::input::{map_key, map_wire, Axis, Button, Dir, Joystick, Players, RawEvent, MAX_PLAYERS};
+use cubekit::input::{
+    Axis, Button, Dir, Joystick, MAX_PLAYERS, Players, RawEvent, map_key, map_wire,
+};
 
 // ── edge detection across frames ─────────────────────────────────────────────
 
@@ -125,9 +127,18 @@ fn connection_state_tracks_events() {
 
 #[test]
 fn map_wire_maps_buttons_and_drops_reserved() {
-    assert_eq!(map_wire("key", "btn_a", 1), Some(RawEvent::Button(Button::A, true)));
-    assert_eq!(map_wire("key", "btn_a", 0), Some(RawEvent::Button(Button::A, false)));
-    assert_eq!(map_wire("key", "up", 1), Some(RawEvent::Button(Button::DPadUp, true)));
+    assert_eq!(
+        map_wire("key", "btn_a", 1),
+        Some(RawEvent::Button(Button::A, true))
+    );
+    assert_eq!(
+        map_wire("key", "btn_a", 0),
+        Some(RawEvent::Button(Button::A, false))
+    );
+    assert_eq!(
+        map_wire("key", "up", 1),
+        Some(RawEvent::Button(Button::DPadUp, true))
+    );
     // Reserved keys never surface to apps.
     assert_eq!(map_wire("key", "back", 1), None);
     assert_eq!(map_wire("key", "home", 1), None);
@@ -139,7 +150,10 @@ fn map_wire_maps_buttons_and_drops_reserved() {
 #[test]
 fn map_key_keyboard_table_and_reserved() {
     assert_eq!(map_key("z", true), Some(RawEvent::Button(Button::A, true)));
-    assert_eq!(map_key("enter", true), Some(RawEvent::Button(Button::Start, true)));
+    assert_eq!(
+        map_key("enter", true),
+        Some(RawEvent::Button(Button::Start, true))
+    );
     // Lifecycle keys reserved by the fallback backend never surface.
     assert_eq!(map_key("f2", true), None);
     assert_eq!(map_key("f3", true), None);
@@ -197,7 +211,10 @@ fn sub_frame_tap_registers_both_edges() {
     j.handle(RawEvent::Button(Button::A, true));
     j.handle(RawEvent::Button(Button::A, false));
     assert!(!j.pressed(Button::A), "the button is up again at read time");
-    assert!(j.just_pressed(Button::A), "but the press edge must not be lost");
+    assert!(
+        j.just_pressed(Button::A),
+        "but the press edge must not be lost"
+    );
     assert!(j.just_released(Button::A), "nor the release edge");
 
     // The edges are strictly per-frame: gone after the next begin_frame.
@@ -217,7 +234,10 @@ fn sub_frame_retrigger_registers_both_edges() {
     j.handle(RawEvent::Button(Button::A, false));
     j.handle(RawEvent::Button(Button::A, true));
     assert!(j.pressed(Button::A));
-    assert!(j.just_released(Button::A), "the mid-frame release is an edge");
+    assert!(
+        j.just_released(Button::A),
+        "the mid-frame release is an edge"
+    );
     assert!(j.just_pressed(Button::A), "and the re-press is an edge");
 }
 
@@ -253,7 +273,11 @@ fn snapshot_clears_a_stale_direction_and_unblocks_the_fold() {
     j.apply_snapshot(&[], &[]); // resync: nothing is held
     assert_eq!(j.dpad(), None, "the ghost Right is gone");
     j.handle(RawEvent::Button(Button::DPadLeft, true));
-    assert_eq!(j.dpad(), Some(Dir::Left), "Left works again after the resync");
+    assert_eq!(
+        j.dpad(),
+        Some(Dir::Left),
+        "Left works again after the resync"
+    );
 }
 
 /// Per-player routing of snapshots: a resync for player 1 must not disturb
@@ -267,7 +291,19 @@ fn players_apply_snapshot_routes_per_player() {
     players.route(1, RawEvent::Button(Button::B, true));
 
     // Player 1 resyncs to "nothing held"; player 0 is untouched.
-    players.apply_snapshot(1, &InputSnapshot { held: vec![], axes: vec![] });
-    assert!(players.joystick(0).pressed(Button::A), "player 0 keeps its state");
-    assert!(!players.joystick(1).pressed(Button::B), "player 1 is resynced");
+    players.apply_snapshot(
+        1,
+        &InputSnapshot {
+            held: vec![],
+            axes: vec![],
+        },
+    );
+    assert!(
+        players.joystick(0).pressed(Button::A),
+        "player 0 keeps its state"
+    );
+    assert!(
+        !players.joystick(1).pressed(Button::B),
+        "player 1 is resynced"
+    );
 }

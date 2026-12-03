@@ -1,7 +1,7 @@
 //! Phase 3 red tests for `cubekit::render` (cubekit-spec §6.1, §6.4, §6.5).
 
 use core::time::Duration;
-use cubekit::render::{hsv, lerp, Palette, Priority, Strip, Toast};
+use cubekit::render::{Palette, Priority, Strip, Toast, hsv, lerp};
 use cubekit::topo::{self, Face, FacePos};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::*;
@@ -22,7 +22,9 @@ fn strip_starts_black_and_has_full_buffer() {
 #[test]
 fn strip_draw_sets_pixel() {
     let mut strip = Strip::new();
-    Pixel(Point::new(5, 7), Rgb565::RED).draw(&mut strip).unwrap();
+    Pixel(Point::new(5, 7), Rgb565::RED)
+        .draw(&mut strip)
+        .unwrap();
     assert_eq!(strip.get(5, 7), Rgb565::RED);
     assert_eq!(strip.get(6, 7), Rgb565::BLACK);
 }
@@ -31,9 +33,15 @@ fn strip_draw_sets_pixel() {
 fn strip_draw_clips_out_of_bounds() {
     let mut strip = Strip::new();
     // Off the strip — must be silently ignored, not panic or wrap.
-    Pixel(Point::new(-1, 0), Rgb565::RED).draw(&mut strip).unwrap();
-    Pixel(Point::new(384, 0), Rgb565::RED).draw(&mut strip).unwrap();
-    Pixel(Point::new(0, 64), Rgb565::RED).draw(&mut strip).unwrap();
+    Pixel(Point::new(-1, 0), Rgb565::RED)
+        .draw(&mut strip)
+        .unwrap();
+    Pixel(Point::new(384, 0), Rgb565::RED)
+        .draw(&mut strip)
+        .unwrap();
+    Pixel(Point::new(0, 64), Rgb565::RED)
+        .draw(&mut strip)
+        .unwrap();
     assert!(strip.pixels().iter().all(|p| *p == Rgb565::BLACK));
 }
 
@@ -44,7 +52,11 @@ fn faceview_origin_matches_to_strip() {
     let mut strip = Strip::new();
     for f in Face::ALL {
         let fv = strip.face(f);
-        assert_eq!(fv.origin(), topo::to_strip(FacePos::new(f, 0, 0).unwrap()), "{f:?}");
+        assert_eq!(
+            fv.origin(),
+            topo::to_strip(FacePos::new(f, 0, 0).unwrap()),
+            "{f:?}"
+        );
     }
 }
 
@@ -66,7 +78,14 @@ fn faceview_draw_lands_where_to_strip_says() {
                 "face {f:?} local ({x},{y}) -> strip {at:?}"
             );
             // Exactly one pixel was written.
-            assert_eq!(strip.pixels().iter().filter(|p| **p == Rgb565::GREEN).count(), 1);
+            assert_eq!(
+                strip
+                    .pixels()
+                    .iter()
+                    .filter(|p| **p == Rgb565::GREEN)
+                    .count(),
+                1
+            );
         }
     }
 }
@@ -143,7 +162,9 @@ fn toast_priority_one_visible_and_expiry() {
 
 #[test]
 fn toast_builders() {
-    let t = Toast::fullscreen('!', "Doorbell").for_secs(3).priority(Priority::High);
+    let t = Toast::fullscreen('!', "Doorbell")
+        .for_secs(3)
+        .priority(Priority::High);
     assert_eq!(t.text, "Doorbell");
     assert_eq!(t.icon, Some('!'));
     assert_eq!(t.priority, Priority::High);

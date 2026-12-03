@@ -74,8 +74,8 @@ struct MockState {
     handshake_token: Option<[u8; 16]>,
     handshake_dims: Option<(u16, u16, u32)>,
     bound: bool,
-    frames: Vec<(u32, usize)>,           // (seq, payload_len)
-    stats: Vec<(u64, u64)>,              // (last_seq, remote_sender_dropped)
+    frames: Vec<(u32, usize)>, // (seq, payload_len)
+    stats: Vec<(u64, u64)>,    // (last_seq, remote_sender_dropped)
 }
 
 struct Mock {
@@ -94,7 +94,8 @@ impl Mock {
 
         // UDP sink first, so its port is known before the client connects.
         let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
-        udp.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        udp.set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
         let frame_addr = udp.local_addr().unwrap().to_string();
 
         let listener = UnixListener::bind(&admin_path).unwrap();
@@ -168,7 +169,9 @@ fn run_admin(
     let mut writer = stream;
 
     // hello → ok with the configured protocol version.
-    let Some(hello) = read_line(&mut reader) else { return };
+    let Some(hello) = read_line(&mut reader) else {
+        return;
+    };
     let hello_id = json_id(&hello);
     let _ = write_line(
         &mut writer,
@@ -179,13 +182,18 @@ fn run_admin(
     );
 
     // register → capture name + session_token, then ok (or error).
-    let Some(reg) = read_line(&mut reader) else { return };
+    let Some(reg) = read_line(&mut reader) else {
+        return;
+    };
     let reg_id = json_id(&reg);
     let v: serde_json::Value = serde_json::from_str(&reg).unwrap_or(serde_json::Value::Null);
     {
         let mut s = state.lock().unwrap();
         s.register_name = v.get("name").and_then(|x| x.as_str()).map(str::to_owned);
-        s.register_token = v.get("session_token").and_then(|x| x.as_str()).map(str::to_owned);
+        s.register_token = v
+            .get("session_token")
+            .and_then(|x| x.as_str())
+            .map(str::to_owned);
     }
     if register_error {
         let _ = write_line(
@@ -195,7 +203,10 @@ fn run_admin(
         );
         return;
     }
-    let _ = write_line(&mut writer, &serde_json::json!({ "id": reg_id, "ok": true, "result": null }));
+    let _ = write_line(
+        &mut writer,
+        &serde_json::json!({ "id": reg_id, "ok": true, "result": null }),
+    );
 
     // Writer pump: drain admin events → JSON lines. Runs until the client closes.
     let writer_state = Arc::clone(state);
@@ -214,10 +225,17 @@ fn run_admin(
 
     // Reader loop: record inbound client.stats lines until the client closes.
     while let Some(line) = read_line(&mut reader) {
-        if let Ok(WireEvent::ClientStats { last_seq, remote_sender_dropped, .. }) =
-            serde_json::from_str::<WireEvent>(&line)
+        if let Ok(WireEvent::ClientStats {
+            last_seq,
+            remote_sender_dropped,
+            ..
+        }) = serde_json::from_str::<WireEvent>(&line)
         {
-            state.lock().unwrap().stats.push((last_seq, remote_sender_dropped));
+            state
+                .lock()
+                .unwrap()
+                .stats
+                .push((last_seq, remote_sender_dropped));
         }
     }
     drop(pump);
@@ -330,14 +348,26 @@ fn wait_until(mut f: impl FnMut() -> bool, timeout: Duration) -> bool {
 #[test]
 fn connect_registers_remote_and_handshakes_with_a_matching_token() {
     let mock = Mock::start(MockConfig::default());
-    let _backend = mock.backend().expect("connect should succeed against a v6 daemon");
+    let _backend = mock
+        .backend()
+        .expect("connect should succeed against a v6 daemon");
 
     let s = mock.state.lock().unwrap();
-    assert_eq!(s.register_name.as_deref(), Some("snake"), "registers under the app name");
-    let token = s.register_token.clone().expect("register carried a session_token");
-    cube_proto::session_token::validate(&token).expect("session_token is valid base64url ≥16 bytes");
+    assert_eq!(
+        s.register_name.as_deref(),
+        Some("snake"),
+        "registers under the app name"
+    );
+    let token = s
+        .register_token
+        .clone()
+        .expect("register carried a session_token");
+    cube_proto::session_token::validate(&token)
+        .expect("session_token is valid base64url ≥16 bytes");
 
-    let raw = s.handshake_token.expect("a CUBH handshake arrived on the UDP socket");
+    let raw = s
+        .handshake_token
+        .expect("a CUBH handshake arrived on the UDP socket");
     assert_eq!(
         URL_SAFE_NO_PAD.encode(raw),
         token,
@@ -348,7 +378,10 @@ fn connect_registers_remote_and_handshakes_with_a_matching_token() {
         Some((384, 64, u32::try_from(REMOTE_FRAME_PAYLOAD_BYTES).unwrap())),
         "handshake advertises the 384×64 RGB565 surface"
     );
-    assert!(s.bound, "the client awaited frame_stream.bound before returning from connect");
+    assert!(
+        s.bound,
+        "the client awaited frame_stream.bound before returning from connect"
+    );
 }
 
 #[test]
@@ -357,15 +390,25 @@ fn pre_v6_daemon_is_rejected() {
         protocol_version: "1.0".to_owned(),
         ..MockConfig::default()
     });
-    let err = mock.backend().expect_err("a pre-v6 daemon must be rejected");
+    let err = mock
+        .backend()
+        .expect_err("a pre-v6 daemon must be rejected");
     let msg = format!("{err:#}");
-    assert!(msg.contains("v6") || msg.contains("1.1"), "version error: {msg}");
+    assert!(
+        msg.contains("v6") || msg.contains("1.1"),
+        "version error: {msg}"
+    );
 }
 
 #[test]
 fn register_error_is_surfaced() {
-    let mock = Mock::start(MockConfig { register_error: true, ..MockConfig::default() });
-    let err = mock.backend().expect_err("a register error must fail connect");
+    let mock = Mock::start(MockConfig {
+        register_error: true,
+        ..MockConfig::default()
+    });
+    let err = mock
+        .backend()
+        .expect_err("a register error must fail connect");
     let _ = format!("{err:#}");
 }
 
@@ -383,14 +426,20 @@ fn present_sends_one_monotonic_cubf_datagram_per_frame() {
         backend.present(&strip);
     }
     assert!(
-        wait_until(|| mock.state.lock().unwrap().frames.len() == 5, Duration::from_secs(2)),
+        wait_until(
+            || mock.state.lock().unwrap().frames.len() == 5,
+            Duration::from_secs(2)
+        ),
         "five presents → five CUBF datagrams"
     );
     let s = mock.state.lock().unwrap();
     let seqs: Vec<u32> = s.frames.iter().map(|(seq, _)| *seq).collect();
     assert_eq!(seqs, vec![1, 2, 3, 4, 5], "frame seq is monotonic from 1");
     for (_, len) in &s.frames {
-        assert_eq!(*len, REMOTE_FRAME_PAYLOAD_BYTES, "each datagram carries a full RGB565 payload");
+        assert_eq!(
+            *len, REMOTE_FRAME_PAYLOAD_BYTES,
+            "each datagram carries a full RGB565 payload"
+        );
     }
 }
 
@@ -398,7 +447,10 @@ fn present_sends_one_monotonic_cubf_datagram_per_frame() {
 fn a_dropped_storm_does_not_stall_pacing() {
     // Every frame is acked with `present.dropped` (never `displayed`). Ack-gated
     // pacing must keep unblocking — this is K3's acceptance criterion, unit-level.
-    let mock = Mock::start(MockConfig { ack_mode: AckMode::Dropped, ..MockConfig::default() });
+    let mock = Mock::start(MockConfig {
+        ack_mode: AckMode::Dropped,
+        ..MockConfig::default()
+    });
     let backend = mock.backend().unwrap();
     let done = Arc::new(AtomicUsize::new(0));
 
@@ -421,7 +473,10 @@ fn a_dropped_storm_does_not_stall_pacing() {
     );
     worker.join().unwrap();
     assert!(
-        wait_until(|| mock.state.lock().unwrap().frames.len() == 30, Duration::from_secs(2)),
+        wait_until(
+            || mock.state.lock().unwrap().frames.len() == 30,
+            Duration::from_secs(2)
+        ),
         "all 30 frames reached the sink"
     );
 }
@@ -430,7 +485,10 @@ fn a_dropped_storm_does_not_stall_pacing() {
 fn pacing_resyncs_when_acks_are_lost() {
     // The sink never acks. Each present must still return within ~the per-frame
     // ack timeout (re-sync), so three presents finish well under three seconds.
-    let mock = Mock::start(MockConfig { ack_mode: AckMode::Silent, ..MockConfig::default() });
+    let mock = Mock::start(MockConfig {
+        ack_mode: AckMode::Silent,
+        ..MockConfig::default()
+    });
     let mut backend = mock.backend().unwrap();
     let strip = Strip::new();
 
@@ -444,7 +502,10 @@ fn pacing_resyncs_when_acks_are_lost() {
         "three un-acked presents should re-sync, not hang (took {elapsed:?})"
     );
     assert!(
-        wait_until(|| mock.state.lock().unwrap().frames.len() == 3, Duration::from_secs(2)),
+        wait_until(
+            || mock.state.lock().unwrap().frames.len() == 3,
+            Duration::from_secs(2)
+        ),
         "all three frames were still sent"
     );
 }
@@ -458,7 +519,9 @@ fn displayed_acks_surface_as_present_accepted_and_feed_latency() {
     backend.present(&strip);
     assert!(
         wait_until(
-            || backend.poll_events().contains(&cubekit::run::Event::PresentAccepted),
+            || backend
+                .poll_events()
+                .contains(&cubekit::run::Event::PresentAccepted),
             Duration::from_secs(2),
         ),
         "present.displayed should surface as PresentAccepted"
@@ -484,7 +547,13 @@ fn client_stats_are_published_on_a_cadence() {
     }
     assert!(
         wait_until(
-            || mock.state.lock().unwrap().stats.iter().any(|(last_seq, _)| *last_seq >= 1),
+            || mock
+                .state
+                .lock()
+                .unwrap()
+                .stats
+                .iter()
+                .any(|(last_seq, _)| *last_seq >= 1),
             Duration::from_secs(3),
         ),
         "the backend publishes client.stats with the last presented seq"
@@ -513,7 +582,10 @@ fn a_connected_pad_is_the_sole_source() {
         &[RawEvent::Button(Button::X, true)],
     );
     assert!(r.pad_active());
-    assert!(out.contains(&RawEvent::Button(Button::B, true)), "pad events flow");
+    assert!(
+        out.contains(&RawEvent::Button(Button::B, true)),
+        "pad events flow"
+    );
     assert!(
         !out.contains(&RawEvent::Button(Button::X, true)),
         "control-plane events are discarded while a pad is connected"
@@ -543,7 +615,10 @@ fn handover_synthesizes_releases_for_the_outgoing_source() {
         out.contains(&RawEvent::Button(Button::B, false)),
         "a held pad button is released on handover back to the control plane: {out:?}"
     );
-    assert!(out.contains(&RawEvent::Connected(false)) || out.contains(&RawEvent::Button(Button::Y, true)),
-        "control plane resumes after the pad disconnects: {out:?}");
+    assert!(
+        out.contains(&RawEvent::Connected(false))
+            || out.contains(&RawEvent::Button(Button::Y, true)),
+        "control plane resumes after the pad disconnects: {out:?}"
+    );
     assert!(!r.pad_active());
 }

@@ -7,12 +7,12 @@ use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use cubekit::app::{run_with_backend, App, AppInfo, Ctx, Frame};
+use cube_proto::{ParamValue, Request, Response, ResponseBody};
+use cubekit::app::{App, AppInfo, Ctx, Frame, run_with_backend};
 use cubekit::backend::Backend;
 use cubekit::input::RawEvent;
 use cubekit::render::Strip;
 use cubekit::run::Event;
-use cube_proto::{ParamValue, Request, Response, ResponseBody};
 
 const APP: &str = "k1accept";
 
@@ -84,7 +84,9 @@ fn connect(path: &std::path::Path) -> UnixStream {
 }
 
 fn rpc(reader: &mut impl BufRead, writer: &mut impl Write, req: &Request) -> Response {
-    writer.write_all(serde_json::to_string(req).unwrap().as_bytes()).unwrap();
+    writer
+        .write_all(serde_json::to_string(req).unwrap().as_bytes())
+        .unwrap();
     writer.write_all(b"\n").unwrap();
     writer.flush().unwrap();
     let mut line = String::new();
@@ -98,8 +100,14 @@ fn k1_fallback_loop_hosts_admin_socket_and_applies_set() {
     OBSERVED.store(0, Ordering::SeqCst);
 
     let loop_thread = std::thread::spawn(|| {
-        let info = AppInfo { name: APP, ..AppInfo::defaults() };
-        let backend = LiveBackend { first_present_done: false, pending_accept: false };
+        let info = AppInfo {
+            name: APP,
+            ..AppInfo::defaults()
+        };
+        let backend = LiveBackend {
+            first_present_done: false,
+            pending_accept: false,
+        };
         run_with_backend::<Dash, _>(info, backend).unwrap();
     });
 
@@ -109,15 +117,34 @@ fn k1_fallback_loop_hosts_admin_socket_and_applies_set() {
     let mut reader = BufReader::new(stream);
 
     // describe works (K1 acceptance).
-    assert!(rpc(&mut reader, &mut writer, &Request::Describe { id: 1, app: APP.into(), key: None }).ok);
+    assert!(
+        rpc(
+            &mut reader,
+            &mut writer,
+            &Request::Describe {
+                id: 1,
+                app: APP.into(),
+                key: None
+            }
+        )
+        .ok
+    );
 
     // set is applied and reaches the app's frames.
     let set = rpc(
         &mut reader,
         &mut writer,
-        &Request::Set { id: 2, app: APP.into(), key: "particles".into(), value: ParamValue::Int(1234) },
+        &Request::Set {
+            id: 2,
+            app: APP.into(),
+            key: "particles".into(),
+            value: ParamValue::Int(1234),
+        },
     );
-    assert!(matches!(set.body, ResponseBody::Result { .. }), "set ok: {set:?}");
+    assert!(
+        matches!(set.body, ResponseBody::Result { .. }),
+        "set ok: {set:?}"
+    );
 
     // Wait for a frame to observe the new value.
     let mut seen = false;
@@ -131,5 +158,8 @@ fn k1_fallback_loop_hosts_admin_socket_and_applies_set() {
     STOP.store(true, Ordering::SeqCst);
     loop_thread.join().unwrap();
 
-    assert!(seen, "a frame should observe the param set over the admin socket");
+    assert!(
+        seen,
+        "a frame should observe the param set over the admin socket"
+    );
 }

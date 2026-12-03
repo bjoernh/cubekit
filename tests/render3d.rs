@@ -1,10 +1,8 @@
 //! Phase 4 red tests for `cubekit::render::space` (cubekit-spec §6.3).
 #![allow(clippy::float_cmp)]
 
-use cubekit::render::space::{
-    line_3d, set_pixel_3d, splat_3d, splat_weights, Particle, Particles,
-};
 use cubekit::render::Strip;
+use cubekit::render::space::{Particle, Particles, line_3d, set_pixel_3d, splat_3d, splat_weights};
 use cubekit::topo::{self, Dir, Face, FacePos};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::RgbColor;
@@ -62,7 +60,10 @@ fn splat_weights_straddle_an_edge_without_losing_energy() {
         let sum: f32 = w.iter().map(|(_, wt)| *wt).sum();
         assert!((sum - 1.0).abs() < 1e-3, "edge energy {sum} at y={y}");
         let faces: std::collections::HashSet<_> = w.iter().map(|(p, _)| p.face()).collect();
-        assert!(faces.len() >= 2, "edge splat should cover two faces, got {faces:?}");
+        assert!(
+            faces.len() >= 2,
+            "edge splat should cover two faces, got {faces:?}"
+        );
     }
 }
 
@@ -73,7 +74,12 @@ fn splat_3d_deposits_total_colour_energy() {
     let target = 60i32;
     // On a pixel centre.
     let mut s = Strip::new();
-    splat_3d(&mut s, topo::to_world(fp(Face::Front, 32, 32)), Rgb565::new(0, 60, 0), 1.0);
+    splat_3d(
+        &mut s,
+        topo::to_world(fp(Face::Front, 32, 32)),
+        Rgb565::new(0, 60, 0),
+        1.0,
+    );
     let total: i32 = s.pixels().iter().map(|c| i32::from(c.g())).sum();
     assert!((total - target).abs() <= 4, "centre energy {total}");
 
@@ -118,7 +124,11 @@ fn particles_respect_capacity() {
 #[test]
 fn particles_integrate_gravity_semi_implicitly() {
     let mut ps = Particles::with_capacity(1);
-    ps.spawn(Particle::new(Vec3::new(0.0, 10.0, 0.0), Vec3::ZERO, Rgb565::RED));
+    ps.spawn(Particle::new(
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::ZERO,
+        Rgb565::RED,
+    ));
     ps.step(0.5, Vec3::new(0.0, -2.0, 0.0));
     let p = ps.particles()[0];
     assert_eq!(p.vel.y, -1.0); // 0 + (-2)*0.5
@@ -130,8 +140,16 @@ fn particles_integrate_gravity_semi_implicitly() {
 fn particles_step_is_deterministic() {
     let make = || {
         let mut ps = Particles::with_capacity(3);
-        ps.spawn(Particle::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.1, 0.0, -0.2), Rgb565::RED));
-        ps.spawn(Particle::new(Vec3::new(-4.0, 0.0, 5.0), Vec3::new(0.0, 0.3, 0.0), Rgb565::GREEN));
+        ps.spawn(Particle::new(
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.1, 0.0, -0.2),
+            Rgb565::RED,
+        ));
+        ps.spawn(Particle::new(
+            Vec3::new(-4.0, 0.0, 5.0),
+            Vec3::new(0.0, 0.3, 0.0),
+            Rgb565::GREEN,
+        ));
         ps
     };
     let mut a = make();

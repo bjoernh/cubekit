@@ -7,7 +7,7 @@
 #![allow(clippy::cast_possible_wrap, clippy::many_single_char_names)]
 
 use cubekit::topo::{
-    self, Dir, Edge, Face, FacePos, Rotation, FACE_SIZE, MAX_INDEX, STRIP_HEIGHT, STRIP_WIDTH,
+    self, Dir, Edge, FACE_SIZE, Face, FacePos, MAX_INDEX, Rotation, STRIP_HEIGHT, STRIP_WIDTH,
 };
 use embedded_graphics::geometry::Point;
 use glam::Vec3;
@@ -106,11 +106,20 @@ fn step_is_total() {
 fn step_interior_moves_exactly_one_pixel() {
     let p = FacePos::new(Face::Front, 30, 30).unwrap();
     let (r, dr) = topo::step(p, Dir::Right);
-    assert_eq!((r.face(), r.x(), r.y(), dr), (Face::Front, 31, 30, Dir::Right));
+    assert_eq!(
+        (r.face(), r.x(), r.y(), dr),
+        (Face::Front, 31, 30, Dir::Right)
+    );
     let (l, dl) = topo::step(p, Dir::Left);
-    assert_eq!((l.face(), l.x(), l.y(), dl), (Face::Front, 29, 30, Dir::Left));
+    assert_eq!(
+        (l.face(), l.x(), l.y(), dl),
+        (Face::Front, 29, 30, Dir::Left)
+    );
     let (d, dd) = topo::step(p, Dir::Down);
-    assert_eq!((d.face(), d.x(), d.y(), dd), (Face::Front, 30, 31, Dir::Down));
+    assert_eq!(
+        (d.face(), d.x(), d.y(), dd),
+        (Face::Front, 30, 31, Dir::Down)
+    );
     let (u, du) = topo::step(p, Dir::Up);
     assert_eq!((u.face(), u.x(), u.y(), du), (Face::Front, 30, 29, Dir::Up));
 }
@@ -122,14 +131,22 @@ fn step_is_reversible_across_every_edge() {
             let (p2, d2) = topo::step(p, d);
             let (p3, d3) = topo::step(p2, d2.opposite());
             assert_eq!(p3, p, "position not reversed: {p:?} heading {d:?}");
-            assert_eq!(d3, d.opposite(), "heading not reversed: {p:?} heading {d:?}");
+            assert_eq!(
+                d3,
+                d.opposite(),
+                "heading not reversed: {p:?} heading {d:?}"
+            );
         }
     }
 }
 
 #[test]
 fn front_edge_crossings_land_on_expected_faces() {
-    let off = |x, y, dir| topo::step(FacePos::new(Face::Front, x, y).unwrap(), dir).0.face();
+    let off = |x, y, dir| {
+        topo::step(FacePos::new(Face::Front, x, y).unwrap(), dir)
+            .0
+            .face()
+    };
     assert_eq!(off(63, 30, Dir::Right), Face::Right);
     assert_eq!(off(0, 30, Dir::Left), Face::Left);
     assert_eq!(off(30, 0, Dir::Up), Face::Top);
@@ -143,7 +160,10 @@ fn neighbor_is_reciprocal() {
             let (g, e2, _r) = topo::neighbor(f, e);
             assert_ne!(g, f, "a face is not its own neighbour ({f:?}/{e:?})");
             let (back, _e3, _r2) = topo::neighbor(g, e2);
-            assert_eq!(back, f, "neighbour-of-neighbour returns to origin ({f:?}/{e:?})");
+            assert_eq!(
+                back, f,
+                "neighbour-of-neighbour returns to origin ({f:?}/{e:?})"
+            );
         }
     }
 }
@@ -152,8 +172,15 @@ fn neighbor_is_reciprocal() {
 fn world_roundtrip_and_on_surface() {
     for p in all_positions() {
         let w = topo::to_world(p);
-        assert!(topo::is_on_surface(w), "to_world({p:?}) = {w:?} not on surface");
-        assert_eq!(topo::from_world(w), Some(p), "world roundtrip failed for {p:?}");
+        assert!(
+            topo::is_on_surface(w),
+            "to_world({p:?}) = {w:?} not on surface"
+        );
+        assert_eq!(
+            topo::from_world(w),
+            Some(p),
+            "world roundtrip failed for {p:?}"
+        );
     }
 }
 
@@ -162,7 +189,9 @@ fn world_axis_orientation_matches_libcube() {
     let center = |f: Face| topo::to_world(FacePos::new(f, 32, 32).unwrap());
     let dominant = |v: Vec3| -> (usize, f32) {
         let a = [v.x.abs(), v.y.abs(), v.z.abs()];
-        let i = (0..3).max_by(|&i, &j| a[i].partial_cmp(&a[j]).unwrap()).unwrap();
+        let i = (0..3)
+            .max_by(|&i, &j| a[i].partial_cmp(&a[j]).unwrap())
+            .unwrap();
         (i, [v.x, v.y, v.z][i].signum())
     };
     assert_eq!(dominant(center(Face::Front)), (2, 1.0), "front = +Z");
@@ -176,15 +205,24 @@ fn world_axis_orientation_matches_libcube() {
 #[test]
 fn rotation_algebra() {
     let r = Rotation::R90;
-    assert_eq!(r.compose(r).compose(r).compose(r), Rotation::R0, "R90^4 = identity");
+    assert_eq!(
+        r.compose(r).compose(r).compose(r),
+        Rotation::R0,
+        "R90^4 = identity"
+    );
     for x in [Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270] {
         assert_eq!(Rotation::IDENTITY.compose(x), x);
         assert_eq!(x.compose(Rotation::IDENTITY), x);
     }
     for d in Dir::ALL {
         assert_eq!(Rotation::R0.apply(d), d);
-        let four = Rotation::R90.apply(Rotation::R90.apply(Rotation::R90.apply(Rotation::R90.apply(d))));
+        let four =
+            Rotation::R90.apply(Rotation::R90.apply(Rotation::R90.apply(Rotation::R90.apply(d))));
         assert_eq!(four, d, "R90 applied four times returns the heading");
-        assert_eq!(Rotation::R180.apply(d), d.opposite(), "R180 reverses a heading");
+        assert_eq!(
+            Rotation::R180.apply(d),
+            d.opposite(),
+            "R180 reverses a heading"
+        );
     }
 }

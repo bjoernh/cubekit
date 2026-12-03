@@ -113,7 +113,11 @@ impl RemoteBackend {
     ///
     /// # Errors
     /// As [`new`](Self::new).
-    pub fn connect(admin_path: PathBuf, frame_addr: String, app_name: &str) -> anyhow::Result<Self> {
+    pub fn connect(
+        admin_path: PathBuf,
+        frame_addr: String,
+        app_name: &str,
+    ) -> anyhow::Result<Self> {
         Self::connect_with(admin_path, frame_addr, app_name, Duration::from_secs(2))
     }
 
@@ -234,7 +238,10 @@ impl super::Backend for RemoteBackend {
         let pixels = strip_to_bytes(strip);
         if self
             .cmd_tx
-            .blocking_send(Cmd::Present { seq: self.seq, pixels })
+            .blocking_send(Cmd::Present {
+                seq: self.seq,
+                pixels,
+            })
             .is_err()
         {
             // I/O thread gone — drop the frame.
@@ -511,13 +518,21 @@ async fn setup(admin_path: &std::path::Path, frame_addr: &str, name: &str) -> an
         Err(_) => bail!("timed out waiting for frame_stream.bound"),
     }
 
-    Ok(Conn { reader, writer, udp })
+    Ok(Conn {
+        reader,
+        writer,
+        udp,
+    })
 }
 
 /// The steady-state I/O loop: ship `present` datagrams, route inbound admin
 /// traffic, and publish `client.stats` on a cadence.
 async fn run_loop(conn: Conn, name: &str, stats_interval: Duration, chans: &mut IoChannels) {
-    let Conn { mut reader, mut writer, udp } = conn;
+    let Conn {
+        mut reader,
+        mut writer,
+        udp,
+    } = conn;
     let mut last_send = Instant::now();
     let mut last_seq: u64 = 0;
     let mut dropped: u64 = 0;
@@ -619,7 +634,9 @@ fn handle_admin_line(line: &str, last_send: &Instant, chans: &IoChannels) {
                 PowerState::Blanked => Event::PowerBlanked,
             });
         }
-        WireEvent::InputEvent { kind, code, value, .. } => {
+        WireEvent::InputEvent {
+            kind, code, value, ..
+        } => {
             for raw in map_input(&kind, &code, value) {
                 let _ = chans.input_tx.send(raw);
             }
@@ -663,8 +680,7 @@ fn handle_admin_line(line: &str, last_send: &Instant, chans: &IoChannels) {
 /// Whether a UDP send error means "drop this frame" (`EAGAIN`/`ENOBUFS`) rather
 /// than a fatal socket error.
 fn is_drop(e: &std::io::Error) -> bool {
-    e.kind() == std::io::ErrorKind::WouldBlock
-        || e.raw_os_error() == Some(nix::libc::ENOBUFS)
+    e.kind() == std::io::ErrorKind::WouldBlock || e.raw_os_error() == Some(nix::libc::ENOBUFS)
 }
 
 /// 16 bytes of session-token material from `/dev/urandom`, falling back to a
@@ -699,9 +715,7 @@ async fn read_line(
     if n == 0 {
         return Ok(None);
     }
-    Ok(Some(
-        String::from_utf8_lossy(buf).trim_end().to_owned(),
-    ))
+    Ok(Some(String::from_utf8_lossy(buf).trim_end().to_owned()))
 }
 
 /// Write one value as a newline-delimited JSON line.
@@ -815,7 +829,9 @@ fn map_gilrs(event: &gilrs::EventType) -> Option<RawEvent> {
     match event {
         EventType::ButtonPressed(b, _) => gilrs_button(*b).map(|btn| RawEvent::Button(btn, true)),
         EventType::ButtonReleased(b, _) => gilrs_button(*b).map(|btn| RawEvent::Button(btn, false)),
-        EventType::AxisChanged(axis, value, _) => gilrs_axis(*axis).map(|a| RawEvent::Axis(a, *value)),
+        EventType::AxisChanged(axis, value, _) => {
+            gilrs_axis(*axis).map(|a| RawEvent::Axis(a, *value))
+        }
         _ => None,
     }
 }

@@ -32,7 +32,7 @@ use winit::keyboard::{Key, NamedKey};
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{Window, WindowId};
 
-use crate::input::{map_key, RawEvent};
+use crate::input::{RawEvent, map_key};
 use crate::render::Strip;
 use crate::run::Event;
 use crate::topo::{STRIP_HEIGHT, STRIP_WIDTH};
@@ -97,12 +97,19 @@ impl FallbackBackend {
             overlay: false,
             close_requested: false,
         };
-        Ok(Self { event_loop, app, last_frame: Instant::now(), emitted_stop: false })
+        Ok(Self {
+            event_loop,
+            app,
+            last_frame: Instant::now(),
+            emitted_stop: false,
+        })
     }
 
     /// Pump pending winit events into the app's buffers (non-blocking).
     fn pump(&mut self) {
-        let status = self.event_loop.pump_app_events(Some(Duration::ZERO), &mut self.app);
+        let status = self
+            .event_loop
+            .pump_app_events(Some(Duration::ZERO), &mut self.app);
         if let PumpStatus::Exit(_) = status {
             self.app.close_requested = true;
         }
@@ -135,7 +142,11 @@ impl super::Backend for FallbackBackend {
     fn wait_next(&mut self, fps: f32, _running: bool) {
         // Simulated vblank: sleep until the frame period elapses since the last
         // present. No busy-wait.
-        let fps = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
+        let fps = if fps.is_finite() && fps > 0.0 {
+            fps
+        } else {
+            30.0
+        };
         let period = Duration::from_secs_f32(1.0 / fps);
         let elapsed = self.last_frame.elapsed();
         if let Some(remaining) = period.checked_sub(elapsed)
@@ -219,15 +230,21 @@ impl WindowApp {
             Key::Named(NamedKey::F2) => {
                 if pressed {
                     self.focused = !self.focused;
-                    self.events
-                        .push(if self.focused { Event::FocusGained } else { Event::FocusLost });
+                    self.events.push(if self.focused {
+                        Event::FocusGained
+                    } else {
+                        Event::FocusLost
+                    });
                 }
             }
             Key::Named(NamedKey::F3) => {
                 if pressed {
                     self.blanked = !self.blanked;
-                    self.events
-                        .push(if self.blanked { Event::PowerBlanked } else { Event::PowerActive });
+                    self.events.push(if self.blanked {
+                        Event::PowerBlanked
+                    } else {
+                        Event::PowerActive
+                    });
                 }
             }
             other => {
@@ -262,12 +279,7 @@ impl ApplicationHandler for WindowApp {
         self.window = Some(window);
     }
 
-    fn window_event(
-        &mut self,
-        _event_loop: &ActiveEventLoop,
-        _id: WindowId,
-        event: WindowEvent,
-    ) {
+    fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
                 self.close_requested = true;

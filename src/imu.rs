@@ -61,7 +61,9 @@ impl Orientation {
         let about_y = Quat::from_rotation_y(xz.to_radians());
         let about_x = Quat::from_rotation_x(yz.to_radians());
         // Apply yz first, then xz, then xy (right-to-left in v' = q·v).
-        Self { rot: (about_z * about_y * about_x).normalize() }
+        Self {
+            rot: (about_z * about_y * about_x).normalize(),
+        }
     }
 
     /// Build the correction from the parsed `[imu]` config section.
@@ -77,7 +79,9 @@ impl Orientation {
     /// The identity correction (no rotation).
     #[must_use]
     pub fn identity() -> Self {
-        Self { rot: Quat::IDENTITY }
+        Self {
+            rot: Quat::IDENTITY,
+        }
     }
 
     /// Apply the correction to a sensor-frame vector, yielding a cube-frame vector.
@@ -222,7 +226,11 @@ impl ImuState {
         let prev_linear = self.linear;
         if self.seeded {
             // Time-constant EMA: alpha = dt / (tau + dt).
-            let alpha = if dt > 0.0 { dt / (GRAVITY_TAU + dt) } else { 0.0 };
+            let alpha = if dt > 0.0 {
+                dt / (GRAVITY_TAU + dt)
+            } else {
+                0.0
+            };
             self.gravity_lp = self.gravity_lp.lerp(a, alpha);
         } else {
             self.gravity_lp = a;
@@ -234,7 +242,11 @@ impl ImuState {
         // fast-reversing motion), so a slow hard tilt is not a shake.
         self.last_shake = None;
         if self.available {
-            let jerk = if dt > 0.0 { (self.linear - prev_linear) / dt } else { Vec3::ZERO };
+            let jerk = if dt > 0.0 {
+                (self.linear - prev_linear) / dt
+            } else {
+                Vec3::ZERO
+            };
             let mag = self.linear.length();
             if mag > SHAKE_ACCEL_THRESH && jerk.length() > SHAKE_JERK_THRESH {
                 self.last_shake = Some(ShakeEvent { magnitude: mag });
@@ -362,8 +374,14 @@ impl ImuSource {
     pub fn detect() -> Self {
         let orientation = load_orientation(Path::new(SYSTEM_CONFIG));
         match IioDevice::detect(Path::new(IIO_DEVICES)) {
-            Some(device) => Self { state: ImuState::new(orientation), device: Some(device) },
-            None => Self { state: ImuState::fallback(), device: None },
+            Some(device) => Self {
+                state: ImuState::new(orientation),
+                device: Some(device),
+            },
+            None => Self {
+                state: ImuState::fallback(),
+                device: None,
+            },
         }
     }
 
@@ -420,7 +438,11 @@ impl IioDevice {
             }
             let accel_scale = read_f32(&dir.join("in_accel_scale")).unwrap_or(1.0);
             let gyro_scale = read_f32(&dir.join("in_anglvel_scale")).unwrap_or(1.0);
-            return Some(IioDevice { dir, accel_scale, gyro_scale });
+            return Some(IioDevice {
+                dir,
+                accel_scale,
+                gyro_scale,
+            });
         }
         None
     }
@@ -445,5 +467,9 @@ impl IioDevice {
 /// Read a sysfs scalar as `f32`. Raw IIO values are integral but parse cleanly as
 /// `f32`, sidestepping an integer→float cast.
 fn read_f32(path: &Path) -> Option<f32> {
-    std::fs::read_to_string(path).ok()?.trim().parse::<f32>().ok()
+    std::fs::read_to_string(path)
+        .ok()?
+        .trim()
+        .parse::<f32>()
+        .ok()
 }

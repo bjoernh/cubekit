@@ -2,9 +2,9 @@
 //! `#[derive(Params)]`, `#[derive(ParamEnum)]`, and the `ParamStore`.
 #![allow(clippy::float_cmp, clippy::field_reassign_with_default)]
 
-use cubekit::params::{ParamEnum as _, ParamError, ParamStore, Params as _};
 use cube_config::ParamType;
 use cube_proto::ParamValue;
+use cubekit::params::{ParamEnum as _, ParamError, ParamStore, Params as _};
 
 /// A fieldless enum used as a schema `enum` parameter. First variant is the default.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, cubekit::ParamEnum)]
@@ -19,7 +19,13 @@ pub enum Palette {
 #[params(schema_version = 2)]
 pub struct SandParams {
     /// Number of simulated grains.
-    #[param(default = 4000, min = 100, max = 20_000, step = 100, group = "simulation")]
+    #[param(
+        default = 4000,
+        min = 100,
+        max = 20_000,
+        step = 100,
+        group = "simulation"
+    )]
     pub particles: u32,
 
     /// Gravity multiplier applied to the IMU vector.
@@ -72,7 +78,10 @@ fn schema_matches_declarations() {
     assert_eq!(s.schema_version, 2);
 
     let keys: Vec<&str> = s.params.keys().map(String::as_str).collect();
-    assert_eq!(keys, ["particles", "gravity_scale", "palette", "wrap", "build"]);
+    assert_eq!(
+        keys,
+        ["particles", "gravity_scale", "palette", "wrap", "build"]
+    );
 
     let particles = &s.params["particles"];
     assert_eq!(particles.ty, ParamType::Int);
@@ -81,7 +90,10 @@ fn schema_matches_declarations() {
     assert_eq!(particles.max, Some(ParamValue::Int(20_000)));
     assert_eq!(particles.step, Some(ParamValue::Int(100)));
     assert_eq!(particles.ui.group.as_deref(), Some("simulation"));
-    assert_eq!(particles.ui.description.as_deref(), Some("Number of simulated grains."));
+    assert_eq!(
+        particles.ui.description.as_deref(),
+        Some("Number of simulated grains.")
+    );
 
     let gravity = &s.params["gravity_scale"];
     assert_eq!(gravity.ty, ParamType::Float);
@@ -132,7 +144,12 @@ fn set_clamps_numeric_to_range() {
 fn set_rejects_type_mismatch_without_mutating() {
     let mut p = SandParams::default();
     let err = p.set("particles", ParamValue::Float(2.0)).unwrap_err();
-    assert_eq!(err, ParamError::TypeMismatch { key: "particles".into() });
+    assert_eq!(
+        err,
+        ParamError::TypeMismatch {
+            key: "particles".into()
+        }
+    );
     assert_eq!(p.particles, 4000);
 }
 
@@ -155,8 +172,12 @@ fn set_validates_enum_variant() {
     p.set("palette", ParamValue::Enum("Ocean".into())).unwrap();
     assert_eq!(p.palette, Palette::Ocean);
     assert_eq!(
-        p.set("palette", ParamValue::Enum("Bogus".into())).unwrap_err(),
-        ParamError::BadEnum { key: "palette".into(), value: "Bogus".into() }
+        p.set("palette", ParamValue::Enum("Bogus".into()))
+            .unwrap_err(),
+        ParamError::BadEnum {
+            key: "palette".into(),
+            value: "Bogus".into()
+        }
     );
 }
 
@@ -178,7 +199,9 @@ fn store_publishes_snapshots_and_bumps_seq() {
 fn store_set_error_leaves_snapshot_unchanged() {
     let store = ParamStore::new(SandParams::default());
     let _ = store.set("particles", ParamValue::Int(500)).unwrap();
-    let err = store.set("build", ParamValue::String("x".into())).unwrap_err();
+    let err = store
+        .set("build", ParamValue::String("x".into()))
+        .unwrap_err();
     assert_eq!(err, ParamError::ReadOnly("build".into()));
     assert_eq!(store.seq(), 1, "failed write must not bump seq");
     assert_eq!(store.snapshot().params.particles, 500);

@@ -4,26 +4,47 @@
 //! `/run/cube/ctl` exists. The two ambiguous rows are deliberate `ConfigError`s
 //! (deviation report A9 — refuse to guess).
 
-use cubekit::backend::{select_backend, BackendKind};
+use cubekit::backend::{BackendKind, select_backend};
 
 #[test]
 fn explicit_backend_wins() {
-    assert_eq!(select_backend(Some("local"), None, None, false).unwrap(), BackendKind::Local);
-    assert_eq!(select_backend(Some("remote"), None, None, false).unwrap(), BackendKind::Remote);
-    assert_eq!(select_backend(Some("fallback"), None, None, true).unwrap(), BackendKind::Fallback);
+    assert_eq!(
+        select_backend(Some("local"), None, None, false).unwrap(),
+        BackendKind::Local
+    );
+    assert_eq!(
+        select_backend(Some("remote"), None, None, false).unwrap(),
+        BackendKind::Remote
+    );
+    assert_eq!(
+        select_backend(Some("fallback"), None, None, true).unwrap(),
+        BackendKind::Fallback
+    );
 }
 
 #[test]
 fn unset_uses_ctl_presence() {
     // Nothing set: Local if the control socket exists, else Fallback.
-    assert_eq!(select_backend(None, None, None, true).unwrap(), BackendKind::Local);
-    assert_eq!(select_backend(None, None, None, false).unwrap(), BackendKind::Fallback);
+    assert_eq!(
+        select_backend(None, None, None, true).unwrap(),
+        BackendKind::Local
+    );
+    assert_eq!(
+        select_backend(None, None, None, false).unwrap(),
+        BackendKind::Fallback
+    );
 }
 
 #[test]
 fn unset_with_host_and_frame_host_is_remote() {
     assert_eq!(
-        select_backend(None, Some("/run/user/1000/cube.sock"), Some("pi:9000"), false).unwrap(),
+        select_backend(
+            None,
+            Some("/run/user/1000/cube.sock"),
+            Some("pi:9000"),
+            false
+        )
+        .unwrap(),
         BackendKind::Remote
     );
 }

@@ -210,7 +210,9 @@ impl RunState {
         } else if !was_running && self.running {
             let snap = self.pending_snapshot;
             self.pending_snapshot = false;
-            vec![Action::Resume { apply_input_snapshot: snap }]
+            vec![Action::Resume {
+                apply_input_snapshot: snap,
+            }]
         } else {
             vec![]
         }

@@ -13,21 +13,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cube_presets::{PresetError, PresetFile, PresetMeta, PresetStore, RealFsOps};
-use cube_proto::error::{CubeError, CubeErrno};
+use cube_proto::error::{CubeErrno, CubeError};
 use cube_proto::event::{ChangeSource, Event};
 use cube_proto::{ParamValue, Request, Response, ResponseBody};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::broadcast;
 
-use crate::params::{ParamError, Params, ParamStore};
+use crate::params::{ParamError, ParamStore, Params};
 
 /// The default admin socket path for `app`: `$XDG_RUNTIME_DIR/cubekit/<app>.sock`
 /// (falling back to `/tmp` when `XDG_RUNTIME_DIR` is unset).
 #[must_use]
 pub fn socket_path(app: &str) -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    let base =
+        std::env::var_os("XDG_RUNTIME_DIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
     base.join("cubekit").join(format!("{app}.sock"))
 }
 
@@ -88,7 +88,10 @@ impl AdminServer {
             accept_loop(listener, shared).await;
         });
 
-        Ok(AdminServer { socket_path, _task: task })
+        Ok(AdminServer {
+            socket_path,
+            _task: task,
+        })
     }
 
     /// The bound socket path.
@@ -192,15 +195,26 @@ async fn handle_line<P: Params>(
     let raw: serde_json::Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => {
-            return Some(error_response(0, CubeErrno::EBADREQ, &format!("invalid JSON: {e}")));
+            return Some(error_response(
+                0,
+                CubeErrno::EBADREQ,
+                &format!("invalid JSON: {e}"),
+            ));
         }
     };
-    let id = raw.get("id").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let id = raw
+        .get("id")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
 
     let request: Request = match serde_json::from_value(raw) {
         Ok(r) => r,
         Err(e) => {
-            return Some(error_response(id, CubeErrno::EUNKNOWN, &format!("unknown command: {e}")));
+            return Some(error_response(
+                id,
+                CubeErrno::EUNKNOWN,
+                &format!("unknown command: {e}"),
+            ));
         }
     };
 
@@ -376,11 +390,7 @@ fn ensure_presets_dir(presets_root: &std::path::Path, app: &str) -> std::io::Res
 }
 
 /// Build a `PresetFile` capturing the current live parameter snapshot.
-fn build_preset_file<P: Params>(
-    app: &str,
-    name: &str,
-    store: &Arc<ParamStore<P>>,
-) -> PresetFile {
+fn build_preset_file<P: Params>(app: &str, name: &str, store: &Arc<ParamStore<P>>) -> PresetFile {
     let snap = store.snapshot();
     let mut params: BTreeMap<String, ParamValue> = BTreeMap::new();
     for (k, v) in snap.params.all() {
@@ -402,12 +412,7 @@ fn build_preset_file<P: Params>(
 
 /// Broadcast a single `param.changed` event. Ignores the error when there are
 /// no subscribers.
-fn broadcast_changed<P: Params>(
-    shared: &Arc<Shared<P>>,
-    seq: u64,
-    key: String,
-    value: ParamValue,
-) {
+fn broadcast_changed<P: Params>(shared: &Arc<Shared<P>>, seq: u64, key: String, value: ParamValue) {
     let _ = shared.events.send(Event::ParamChanged {
         app: shared.app_name.clone(),
         seq,
@@ -436,7 +441,10 @@ fn describe_json<P: Params>(params: &P, app: &str) -> serde_json::Value {
     let mut params = serde_json::Map::new();
     for (key, def) in &schema.params {
         let mut entry = serde_json::Map::new();
-        entry.insert("type".to_owned(), serde_json::json!(format!("{:?}", def.ty).to_lowercase()));
+        entry.insert(
+            "type".to_owned(),
+            serde_json::json!(format!("{:?}", def.ty).to_lowercase()),
+        );
         entry.insert("default".to_owned(), param_value_json(&def.default));
         entry.insert("readonly".to_owned(), serde_json::Value::Bool(def.readonly));
         if let Some(values) = &def.enum_values {
@@ -481,7 +489,11 @@ async fn write_event(
 // ── Response builders ───────────────────────────────────────────────────────
 
 fn ok_response(id: u64, result: Option<serde_json::Value>) -> Response {
-    Response { id, ok: true, body: ResponseBody::Result { result } }
+    Response {
+        id,
+        ok: true,
+        body: ResponseBody::Result { result },
+    }
 }
 
 fn error_response(id: u64, code: CubeErrno, message: &str) -> Response {
@@ -489,7 +501,11 @@ fn error_response(id: u64, code: CubeErrno, message: &str) -> Response {
         id,
         ok: false,
         body: ResponseBody::Error {
-            error: CubeError { code, message: message.to_owned(), context: BTreeMap::new() },
+            error: CubeError {
+                code,
+                message: message.to_owned(),
+                context: BTreeMap::new(),
+            },
         },
     }
 }

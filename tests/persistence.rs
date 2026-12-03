@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
+use cube_proto::ParamValue;
 use cubekit::params::Params as _;
 use cubekit::persistence::{
-    load_params, run_debounced_writer, save_params, try_exclusive_lock, xdg_config_path, WriteCmd,
+    WriteCmd, load_params, run_debounced_writer, save_params, try_exclusive_lock, xdg_config_path,
 };
-use cube_proto::ParamValue;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, cubekit::ParamEnum)]
 pub enum Mode {
@@ -33,7 +33,11 @@ pub struct Cfg {
 #[test]
 fn xdg_config_path_layout() {
     let p = xdg_config_path("myapp");
-    assert!(p.ends_with("cubekit/myapp/config.toml"), "got {}", p.display());
+    assert!(
+        p.ends_with("cubekit/myapp/config.toml"),
+        "got {}",
+        p.display()
+    );
 }
 
 // ── load: schema-default fallback + roundtrip ────────────────────────────────
@@ -128,5 +132,8 @@ async fn stop_forces_an_immediate_flush() {
     tx.send(WriteCmd::Update(Cfg::default())).unwrap();
     tx.send(WriteCmd::Stop).unwrap();
     let _ = handle.await; // returns after the forced flush
-    assert!(path.exists(), "stop forces a flush regardless of the idle timer");
+    assert!(
+        path.exists(),
+        "stop forces a flush regardless of the idle timer"
+    );
 }

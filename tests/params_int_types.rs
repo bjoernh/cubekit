@@ -69,9 +69,10 @@ fn all_lists_every_field() {
     let p = WideIntParams::default();
     let all = p.all();
     assert_eq!(all.len(), 3);
-    assert!(all
-        .iter()
-        .any(|(k, v)| *k == "big_unsigned" && *v == ParamValue::Int(1000)));
+    assert!(
+        all.iter()
+            .any(|(k, v)| *k == "big_unsigned" && *v == ParamValue::Int(1000))
+    );
 }
 
 #[test]

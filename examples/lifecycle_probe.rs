@@ -36,7 +36,9 @@ impl App for Probe {
     type Params = NoParams;
 
     fn init(_ctx: &mut Ctx<NoParams>) -> anyhow::Result<Self> {
-        let p = Probe { start: Instant::now() };
+        let p = Probe {
+            start: Instant::now(),
+        };
         eprintln!("PROBE init t={}", p.ms());
         Ok(p)
     }
@@ -47,7 +49,9 @@ impl App for Probe {
         face.clear(Rgb565::BLACK).ok();
         let style = MonoTextStyle::new(&FONT_6X10, Rgb565::CSS_ORANGE);
         let line = format!("probe {n}");
-        Text::new(&line, Point::new(2, 20), style).draw(&mut face).ok();
+        Text::new(&line, Point::new(2, 20), style)
+            .draw(&mut face)
+            .ok();
     }
 
     fn on_pause(&mut self, _ctx: &mut Ctx<NoParams>, causes: PauseCauses) {
@@ -65,5 +69,9 @@ impl App for Probe {
 
 #[cubekit::main(app = Probe)]
 const fn info() -> AppInfo {
-    AppInfo { name: "lcprobe", display_name: "LC Probe", ..AppInfo::defaults() }
+    AppInfo {
+        name: "lcprobe",
+        display_name: "LC Probe",
+        ..AppInfo::defaults()
+    }
 }

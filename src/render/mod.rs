@@ -13,17 +13,17 @@ pub mod surface;
 pub mod text;
 pub mod toast;
 
-pub use color::{dither_at, hsv, lerp, scale, Palette};
-pub use space::{line_3d, set_pixel_3d, splat_3d, splat_weights, Particle, Particles};
-pub use surface::{pack_rgb, ExternalSurface, Filter, Rect, Viewport};
+pub use color::{Palette, dither_at, hsv, lerp, scale};
+pub use space::{Particle, Particles, line_3d, set_pixel_3d, splat_3d, splat_weights};
+pub use surface::{ExternalSurface, Filter, Rect, Viewport, pack_rgb};
 pub use text::Font;
 pub use toast::{Priority, Toast, ToastQueue, ToastStyle};
 
+use embedded_graphics::Pixel;
+use embedded_graphics::draw_target::DrawTarget;
 use embedded_graphics::geometry::{OriginDimensions, Point, Size};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::RgbColor;
-use embedded_graphics::draw_target::DrawTarget;
-use embedded_graphics::Pixel;
 
 use crate::topo::{Face, FacePos, STRIP_HEIGHT, STRIP_WIDTH};
 
@@ -45,7 +45,9 @@ impl Strip {
     /// A new strip, cleared to black.
     #[must_use]
     pub fn new() -> Self {
-        Self { buf: vec![Rgb565::BLACK; STRIP_PIXELS] }
+        Self {
+            buf: vec![Rgb565::BLACK; STRIP_PIXELS],
+        }
     }
 
     /// The raw pixel buffer (row-major, `y * 384 + x`).
@@ -62,7 +64,10 @@ impl Strip {
     /// Read one strip pixel. Panics if out of bounds.
     #[must_use]
     pub fn get(&self, x: u32, y: u32) -> Rgb565 {
-        assert!(x < STRIP_WIDTH && y < STRIP_HEIGHT, "strip coord out of bounds");
+        assert!(
+            x < STRIP_WIDTH && y < STRIP_HEIGHT,
+            "strip coord out of bounds"
+        );
         self.buf[(y * STRIP_WIDTH + x) as usize]
     }
 
@@ -75,7 +80,10 @@ impl Strip {
     #[must_use]
     pub fn face(&mut self, face: Face) -> FaceView<'_> {
         let origin = crate::topo::to_strip(FacePos::new(face, 0, 0).expect("0,0 is valid"));
-        FaceView { strip: self, origin }
+        FaceView {
+            strip: self,
+            origin,
+        }
     }
 }
 
@@ -123,7 +131,10 @@ impl FaceView<'_> {
 
 impl OriginDimensions for FaceView<'_> {
     fn size(&self) -> Size {
-        Size::new(u32::from(crate::topo::FACE_SIZE), u32::from(crate::topo::FACE_SIZE))
+        Size::new(
+            u32::from(crate::topo::FACE_SIZE),
+            u32::from(crate::topo::FACE_SIZE),
+        )
     }
 }
 

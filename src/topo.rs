@@ -522,10 +522,18 @@ fn nudge_off_corner_continuous(pos: Vec2, vel: Vec2) -> Vec2 {
     let mut p = pos;
     if keep_x {
         p.x = if near_x1 { FACE_SIZE_F } else { 0.0 };
-        p.y = if near_y1 { FACE_SIZE_F - CORNER_MARGIN_F } else { CORNER_MARGIN_F };
+        p.y = if near_y1 {
+            FACE_SIZE_F - CORNER_MARGIN_F
+        } else {
+            CORNER_MARGIN_F
+        };
     } else {
         p.y = if near_y1 { FACE_SIZE_F } else { 0.0 };
-        p.x = if near_x1 { FACE_SIZE_F - CORNER_MARGIN_F } else { CORNER_MARGIN_F };
+        p.x = if near_x1 {
+            FACE_SIZE_F - CORNER_MARGIN_F
+        } else {
+            CORNER_MARGIN_F
+        };
     }
     p
 }
@@ -681,7 +689,10 @@ pub(crate) fn rotation_between(from: Dir, to: Dir) -> Rotation {
 /// Map a face position to its pixel in the 384×64 strip.
 #[must_use]
 pub fn to_strip(pos: FacePos) -> Point {
-    Point::new(pos.face.strip_band() * 64 + i32::from(pos.x), i32::from(pos.y))
+    Point::new(
+        pos.face.strip_band() * 64 + i32::from(pos.x),
+        i32::from(pos.y),
+    )
 }
 
 /// Map a face position to a point on the cube surface in ℝ³.
@@ -808,7 +819,9 @@ impl<T> FaceGrid<T> {
     where
         T: Copy,
     {
-        FaceGrid { cells: vec![fill; Self::CELLS].into_boxed_slice() }
+        FaceGrid {
+            cells: vec![fill; Self::CELLS].into_boxed_slice(),
+        }
     }
 
     /// The value at `pos`.
@@ -930,9 +943,15 @@ mod facegrid_tests {
         assert_eq!(FaceGrid::<u8>::CELLS, 24_576);
         // face * 4096 + y * 64 + x, with face = canonical index.
         assert_eq!(FaceGrid::<u8>::idx(fp(Face::Front, 0, 0)), 0);
-        assert_eq!(FaceGrid::<u8>::idx(fp(Face::Top, 3, 5)), 4 * 4096 + 5 * 64 + 3);
+        assert_eq!(
+            FaceGrid::<u8>::idx(fp(Face::Top, 3, 5)),
+            4 * 4096 + 5 * 64 + 3
+        );
         // The last cell is Bottom (index 5) at (63, 63).
-        assert_eq!(FaceGrid::<u8>::idx(fp(Face::Bottom, 63, 63)), FaceGrid::<u8>::CELLS - 1);
+        assert_eq!(
+            FaceGrid::<u8>::idx(fp(Face::Bottom, 63, 63)),
+            FaceGrid::<u8>::CELLS - 1
+        );
         // Distinct positions get distinct indices, and index() drives the face term.
         for face in Face::ALL {
             assert_eq!(
@@ -988,7 +1007,11 @@ mod facegrid_tests {
         let g = FaceGrid::new(0u32);
         let mut count = 0usize;
         for (i, (pos, _)) in g.iter().enumerate() {
-            assert_eq!(FaceGrid::<u32>::idx(pos), i, "iter out of flat-index order at {i}");
+            assert_eq!(
+                FaceGrid::<u32>::idx(pos),
+                i,
+                "iter out of flat-index order at {i}"
+            );
             count += 1;
         }
         assert_eq!(count, FaceGrid::<u32>::CELLS);
@@ -1196,7 +1219,11 @@ mod step_continuous_tests {
                         (dvel.x - want_v.x).abs() < EPS && (dvel.y - want_v.y).abs() < EPS,
                         "velocity rotation mismatch on {face:?}/{edge:?}: got {dvel:?} want {want_v:?}"
                     );
-                    assert_eq!(dominant_dir(dvel), nd, "heading disagrees with integer step");
+                    assert_eq!(
+                        dominant_dir(dvel),
+                        nd,
+                        "heading disagrees with integer step"
+                    );
                 }
             }
         }
@@ -1306,7 +1333,10 @@ mod step_continuous_tests {
                 );
                 assert_ne!(df, face, "a corner crossing must leave the face");
                 assert_in_bounds(dpos);
-                assert!((speed(dvel) - speed(vel)).abs() < SPEED_EPS, "speed changed at a corner");
+                assert!(
+                    (speed(dvel) - speed(vel)).abs() < SPEED_EPS,
+                    "speed changed at a corner"
+                );
             }
         }
     }
@@ -1339,25 +1369,45 @@ mod step_continuous_tests {
             let mut bound = 0.0_f32;
             if vel.x > 0.0 && nx > FSIZE {
                 let t = (FSIZE - pos.x) / vel.x;
-                if t < best { best = t; axis = 1; bound = FSIZE; }
+                if t < best {
+                    best = t;
+                    axis = 1;
+                    bound = FSIZE;
+                }
             }
             if vel.x < 0.0 && nx < 0.0 {
                 let t = -pos.x / vel.x;
-                if t < best { best = t; axis = 1; bound = 0.0; }
+                if t < best {
+                    best = t;
+                    axis = 1;
+                    bound = 0.0;
+                }
             }
             if vel.y > 0.0 && ny > FSIZE {
                 let t = (FSIZE - pos.y) / vel.y;
-                if t < best { best = t; axis = 2; bound = FSIZE; }
+                if t < best {
+                    best = t;
+                    axis = 2;
+                    bound = FSIZE;
+                }
             }
             if vel.y < 0.0 && ny < 0.0 {
                 let t = -pos.y / vel.y;
-                if t < best { best = t; axis = 2; bound = 0.0; }
+                if t < best {
+                    best = t;
+                    axis = 2;
+                    bound = 0.0;
+                }
             }
             assert!(best.is_finite(), "lost the crossing for {pos:?} {vel:?}");
 
             let mut px = pos.x + vel.x * best;
             let mut py = pos.y + vel.y * best;
-            if axis == 1 { px = bound; } else { py = bound; }
+            if axis == 1 {
+                px = bound;
+            } else {
+                py = bound;
+            }
             px = px.clamp(0.0, FSIZE);
             py = py.clamp(0.0, FSIZE);
 

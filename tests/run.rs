@@ -3,12 +3,15 @@
 
 use std::time::Duration;
 
-use cubekit::run::{clamp_dt, should_produce_frame, Action, Event, RunState};
+use cubekit::run::{Action, Event, RunState, clamp_dt, should_produce_frame};
 use cubekit::runtime::PauseCauses;
 use proptest::prelude::*;
 
 fn pause(focus_lost: bool, blanked: bool) -> Action {
-    Action::Pause(PauseCauses { focus_lost, blanked })
+    Action::Pause(PauseCauses {
+        focus_lost,
+        blanked,
+    })
 }
 
 /// Apply a sequence from a fresh state, returning every action in order.
@@ -43,7 +46,9 @@ fn focus_loss_pauses_and_focus_gain_resumes_with_snapshot() {
     assert!(!s.running());
     assert_eq!(
         s.apply(Event::FocusGained),
-        vec![Action::Resume { apply_input_snapshot: true }]
+        vec![Action::Resume {
+            apply_input_snapshot: true
+        }]
     );
     assert!(s.running());
 }
@@ -57,13 +62,21 @@ fn both_causes_held_fire_only_one_pause() {
     assert_eq!(s.apply(Event::FocusLost), vec![pause(true, false)]);
     // Second cause while already paused: no new hook, just updates causes.
     assert_eq!(s.apply(Event::PowerBlanked), vec![]);
-    assert_eq!(s.pause_causes(), PauseCauses { focus_lost: true, blanked: true });
+    assert_eq!(
+        s.pause_causes(),
+        PauseCauses {
+            focus_lost: true,
+            blanked: true
+        }
+    );
     // First cause clears: still paused (blanked), no resume.
     assert_eq!(s.apply(Event::FocusGained), vec![]);
     // Last cause clears: single resume; snapshot applies (focus.gained happened).
     assert_eq!(
         s.apply(Event::PowerActive),
-        vec![Action::Resume { apply_input_snapshot: true }]
+        vec![Action::Resume {
+            apply_input_snapshot: true
+        }]
     );
 }
 
@@ -76,7 +89,9 @@ fn power_only_wake_applies_no_input_snapshot() {
     assert_eq!(s.apply(Event::PowerBlanked), vec![pause(false, true)]);
     assert_eq!(
         s.apply(Event::PowerActive),
-        vec![Action::Resume { apply_input_snapshot: false }]
+        vec![Action::Resume {
+            apply_input_snapshot: false
+        }]
     );
 }
 
@@ -116,7 +131,12 @@ fn no_actions_after_stop() {
     let mut s = RunState::new();
     s.apply(Event::Sigterm);
     assert!(s.stopped());
-    for e in [Event::FocusGained, Event::PowerActive, Event::PresentAccepted, Event::Sigterm] {
+    for e in [
+        Event::FocusGained,
+        Event::PowerActive,
+        Event::PresentAccepted,
+        Event::Sigterm,
+    ] {
         assert_eq!(s.apply(e), vec![], "no actions after stop for {e:?}");
     }
 }
@@ -127,12 +147,24 @@ fn no_actions_after_stop() {
 fn dt_is_clamped_to_ceiling() {
     let period = Duration::from_millis(33);
     // ceiling = max(2*33ms, 100ms) = 100ms
-    assert_eq!(clamp_dt(Duration::from_secs(5), period), Duration::from_millis(100));
-    assert_eq!(clamp_dt(Duration::from_millis(120), period), Duration::from_millis(100));
-    assert_eq!(clamp_dt(Duration::from_millis(20), period), Duration::from_millis(20));
+    assert_eq!(
+        clamp_dt(Duration::from_secs(5), period),
+        Duration::from_millis(100)
+    );
+    assert_eq!(
+        clamp_dt(Duration::from_millis(120), period),
+        Duration::from_millis(100)
+    );
+    assert_eq!(
+        clamp_dt(Duration::from_millis(20), period),
+        Duration::from_millis(20)
+    );
     // Long period dominates the 100ms floor.
     let big = Duration::from_millis(100);
-    assert_eq!(clamp_dt(Duration::from_secs(5), big), Duration::from_millis(200));
+    assert_eq!(
+        clamp_dt(Duration::from_secs(5), big),
+        Duration::from_millis(200)
+    );
 }
 
 #[test]

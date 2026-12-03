@@ -29,7 +29,13 @@ fn exact_565(r5: u32, g6: u32, b5: u32) -> u32 {
 }
 
 fn full_face(face: Face, rotation: Rotation, filter: Filter) -> Viewport {
-    Viewport { src: Rect::new(0, 0, 64, 64), face, dst: Rect::FACE, rotation, filter }
+    Viewport {
+        src: Rect::new(0, 0, 64, 64),
+        face,
+        dst: Rect::FACE,
+        rotation,
+        filter,
+    }
 }
 
 #[test]
@@ -63,8 +69,14 @@ fn area_one_to_one_is_also_identity() {
     let surface = coordinate_surface();
     let mut nearest = Strip::new();
     let mut area = Strip::new();
-    surface.blit(&mut nearest, &full_face(Face::Front, Rotation::R0, Filter::Nearest));
-    surface.blit(&mut area, &full_face(Face::Front, Rotation::R0, Filter::Area));
+    surface.blit(
+        &mut nearest,
+        &full_face(Face::Front, Rotation::R0, Filter::Nearest),
+    );
+    surface.blit(
+        &mut area,
+        &full_face(Face::Front, Rotation::R0, Filter::Area),
+    );
     assert_eq!(nearest.pixels(), area.pixels());
 }
 
@@ -82,7 +94,10 @@ fn rotation_moves_marker_to_pinned_positions() {
         (Rotation::R270, (61, 1)),
     ] {
         let mut strip = Strip::new();
-        surface.blit(&mut strip, &full_face(Face::Front, rotation, Filter::Nearest));
+        surface.blit(
+            &mut strip,
+            &full_face(Face::Front, rotation, Filter::Nearest),
+        );
         let origin = strip.face(Face::Front).origin();
         let mut found = None;
         for y in 0..64u32 {
@@ -112,7 +127,10 @@ fn four_quarter_turns_compose_to_identity() {
         let mut src = ExternalSurface::new(64, 64);
         src.pixels_mut().copy_from_slice(&current);
         let mut strip = Strip::new();
-        src.blit(&mut strip, &full_face(Face::Front, Rotation::R90, Filter::Nearest));
+        src.blit(
+            &mut strip,
+            &full_face(Face::Front, Rotation::R90, Filter::Nearest),
+        );
         let origin = strip.face(Face::Front).origin();
         for y in 0..64u32 {
             for x in 0..64u32 {
@@ -121,11 +139,8 @@ fn four_quarter_turns_compose_to_identity() {
                     u32::try_from(origin.y).unwrap() + y,
                 );
                 // Re-expand 565 to the bit-replicated 888 form.
-                current[(y * 64 + x) as usize] = exact_565(
-                    u32::from(p.r()),
-                    u32::from(p.g()),
-                    u32::from(p.b()),
-                );
+                current[(y * 64 + x) as usize] =
+                    exact_565(u32::from(p.r()), u32::from(p.g()), u32::from(p.b()));
             }
         }
     }
@@ -241,7 +256,11 @@ fn clipping_writes_only_the_intersection() {
         u32::try_from(front_origin.x).unwrap(),
         u32::try_from(front_origin.y).unwrap(),
     );
-    assert_eq!((p.r(), p.g(), p.b()), (31, 63, 31), "front (0,0) should be lit");
+    assert_eq!(
+        (p.r(), p.g(), p.b()),
+        (31, 63, 31),
+        "front (0,0) should be lit"
+    );
 }
 
 #[test]
@@ -273,7 +292,10 @@ fn empty_and_degenerate_viewports_are_no_ops() {
     };
     surface.blit(&mut strip, &vp);
     assert!(
-        strip.pixels().iter().all(|p| (p.r(), p.g(), p.b()) == (0, 0, 0)),
+        strip
+            .pixels()
+            .iter()
+            .all(|p| (p.r(), p.g(), p.b()) == (0, 0, 0)),
         "no pixel may be written by degenerate viewports"
     );
 }
@@ -281,7 +303,10 @@ fn empty_and_degenerate_viewports_are_no_ops() {
 /// Mean luminance of a grayscale region, in 888 units.
 fn mean_888(values: impl Iterator<Item = u32>) -> f64 {
     let (sum, n) = values.fold((0u64, 0u64), |(s, n), v| (s + u64::from(v), n + 1));
-    #[allow(clippy::cast_precision_loss, reason = "test-scale sums fit f64 exactly")]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "test-scale sums fit f64 exactly"
+    )]
     {
         sum as f64 / n as f64
     }

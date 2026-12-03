@@ -52,9 +52,17 @@ impl App for HaBoard {
             // A deterministic oscillation so the readout animates without a clock.
             #[allow(clippy::cast_precision_loss, reason = "sample is small")]
             let temp_c = 20.0 + ((sample % 12) as f32) * 0.5;
-            Ok::<_, anyhow::Error>(Reading { temp_c, presence: sample.is_multiple_of(2), sample })
+            Ok::<_, anyhow::Error>(Reading {
+                temp_c,
+                presence: sample.is_multiple_of(2),
+                sample,
+            })
         });
-        Ok(Self { sensor, last_presence: false, seeded: false })
+        Ok(Self {
+            sensor,
+            last_presence: false,
+            seeded: false,
+        })
     }
 
     fn frame(&mut self, f: &mut Frame<HaBoardParams>) {
@@ -64,7 +72,11 @@ impl App for HaBoard {
         // on startup).
         if let Some(r) = self.sensor.get() {
             if self.seeded && r.presence != self.last_presence {
-                let msg = if r.presence { "presence detected" } else { "room empty" };
+                let msg = if r.presence {
+                    "presence detected"
+                } else {
+                    "room empty"
+                };
                 f.toast(Toast::banner(msg).priority(Priority::Normal).for_secs(2));
             }
             self.last_presence = r.presence;
@@ -76,7 +88,11 @@ impl App for HaBoard {
             .get()
             .map_or((0.0, false, 0), |r| (r.temp_c, r.presence, r.sample));
 
-        let accent = if presence { Rgb565::GREEN } else { Rgb565::CSS_DIM_GRAY };
+        let accent = if presence {
+            Rgb565::GREEN
+        } else {
+            Rgb565::CSS_DIM_GRAY
+        };
 
         let mut face = f.face(Face::Front);
         face.clear(Rgb565::BLACK).ok();
@@ -85,9 +101,15 @@ impl App for HaBoard {
         let temp_line = format!("temp {temp:.1}C");
         let pres_line = format!("pres {}", if presence { "yes" } else { "no" });
         let poll_line = format!("poll {}s #{sample}", params.poll_secs);
-        Text::new(&temp_line, Point::new(2, 10), style).draw(&mut face).ok();
-        Text::new(&pres_line, Point::new(2, 24), style).draw(&mut face).ok();
-        Text::new(&poll_line, Point::new(2, 38), style).draw(&mut face).ok();
+        Text::new(&temp_line, Point::new(2, 10), style)
+            .draw(&mut face)
+            .ok();
+        Text::new(&pres_line, Point::new(2, 24), style)
+            .draw(&mut face)
+            .ok();
+        Text::new(&poll_line, Point::new(2, 38), style)
+            .draw(&mut face)
+            .ok();
 
         // A presence accent bar along the bottom.
         Rectangle::new(Point::new(0, 60), Size::new(64, 4))
@@ -116,7 +138,11 @@ const fn info() -> AppInfo {
         idle_blank: true,
         // The defining feature: this app needs outbound network, so its manifest
         // grants it and the packaging emits the systemd network drop-in.
-        requires: Requires { inputs: &[], sensors: &[], network: true },
+        requires: Requires {
+            inputs: &[],
+            sensors: &[],
+            network: true,
+        },
         ..AppInfo::defaults()
     }
 }
@@ -135,21 +161,32 @@ mod tests {
         // The board's whole point: its manifest declares network, and the
         // emission round-trips through cube-config's loader (the §9.4 contract).
         let manifest = cubekit::emit::emit_manifest(&info());
-        assert!(manifest.contains("network = true"), "manifest grants network:\n{manifest}");
+        assert!(
+            manifest.contains("network = true"),
+            "manifest grants network:\n{manifest}"
+        );
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("manifest.toml");
         std::fs::write(&path, &manifest).unwrap();
-        let loaded = cube_config::load_manifest(&path).expect("emitted manifest parses via cube-config");
+        let loaded =
+            cube_config::load_manifest(&path).expect("emitted manifest parses via cube-config");
         let requires = loaded.requires.expect("manifest has a [requires] section");
         assert!(requires.network, "loaded manifest still grants network");
-        assert!(requires.cubekit.is_some(), "manifest declares the cubekit SDK requirement");
+        assert!(
+            requires.cubekit.is_some(),
+            "manifest declares the cubekit SDK requirement"
+        );
     }
 
     #[test]
     fn network_app_emits_a_systemd_dropin() {
-        let dropin = cubekit::emit::emit_network_dropin(&info()).expect("a network app emits a drop-in");
-        assert!(dropin.contains("IPAddressAllow=any"), "the drop-in opens outbound network");
+        let dropin =
+            cubekit::emit::emit_network_dropin(&info()).expect("a network app emits a drop-in");
+        assert!(
+            dropin.contains("IPAddressAllow=any"),
+            "the drop-in opens outbound network"
+        );
     }
 
     /// A headless backend that runs `frames` iterations then asks to stop.
@@ -184,8 +221,15 @@ mod tests {
 
     #[test]
     fn runs_through_the_loop_without_panicking() {
-        let info = AppInfo { name: "ha-board", ..AppInfo::defaults() };
-        let backend = Scripted { frames_left: 20, primed: false, pending_accept: false };
+        let info = AppInfo {
+            name: "ha-board",
+            ..AppInfo::defaults()
+        };
+        let backend = Scripted {
+            frames_left: 20,
+            primed: false,
+            pending_accept: false,
+        };
         cubekit::app::run_with_backend::<HaBoard, _>(info, backend).unwrap();
     }
 }

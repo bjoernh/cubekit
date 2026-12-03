@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use cubekit::runtime::{paused_aware_interval, LifecycleState, PauseCauses, Runtime, Task};
+use cubekit::runtime::{LifecycleState, PauseCauses, Runtime, Task, paused_aware_interval};
 
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -60,7 +60,10 @@ fn dropping_a_task_aborts_it() {
     });
     drop(t); // abort before it can complete
     std::thread::sleep(ms(150));
-    assert!(!DONE.load(Ordering::SeqCst), "aborted task must not complete");
+    assert!(
+        !DONE.load(Ordering::SeqCst),
+        "aborted task must not complete"
+    );
 }
 
 // ── events: in-order drain ───────────────────────────────────────────────────
@@ -95,7 +98,10 @@ fn resource_publishes_latest_success() {
     assert!(r.get().is_some(), "resource should have a value");
     assert!(r.age().is_some(), "resource should have an update time");
     assert!(r.last_error().is_none(), "no error on success");
-    assert!(calls.load(Ordering::SeqCst) >= 2, "should have polled repeatedly");
+    assert!(
+        calls.load(Ordering::SeqCst) >= 2,
+        "should have polled repeatedly"
+    );
 }
 
 #[test]
@@ -145,5 +151,9 @@ fn shutdown_timeout_aborts_stragglers_within_budget() {
     std::mem::forget(t);
     let start = Instant::now();
     rt.shutdown_timeout(ms(300));
-    assert!(start.elapsed() < Duration::from_secs(2), "shutdown took {:?}", start.elapsed());
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "shutdown took {:?}",
+        start.elapsed()
+    );
 }

@@ -310,7 +310,13 @@ mod tests {
                 seen.insert(pal.sample_dithered(0.5, x, y).r());
             }
         }
-        assert!(seen.contains(&15), "tile missing the lower dither level (15)");
-        assert!(seen.contains(&16), "tile missing the upper dither level (16)");
+        assert!(
+            seen.contains(&15),
+            "tile missing the lower dither level (15)"
+        );
+        assert!(
+            seen.contains(&16),
+            "tile missing the upper dither level (16)"
+        );
     }
 }
