@@ -33,7 +33,7 @@ cube-app-template/
 
 ```sh
 cargo run                       # fallback backend: a window on your laptop
-SDL_VIDEODRIVER=dummy cargo run  # headless (the fallback is winit; see the book)
+xvfb-run cargo run              # headless: the fallback is winit and needs a display (X11/Xvfb)
 ```
 
 ## The packaging model (cubekit-spec §9.4, §11.2)
@@ -52,7 +52,7 @@ Install layout:
 
 | Path | Content |
 |---|---|
-| `/usr/share/cube/apps/<name>/<name>` | the arm64 binary |
+| `/usr/libexec/cube/apps/<name>` | the arm64 binary (what `cube-app@.service` execs) |
 | `/usr/share/cube/apps/<name>/schema.toml` | emitted parameter schema |
 | `/usr/share/cube/apps/<name>/manifest.toml` | emitted manifest |
 | `/usr/lib/systemd/system/cube-app@<name>.service.d/50-network.conf` | emitted iff the app needs network |
