@@ -9,7 +9,7 @@
 #   2. CROSS build — the shipped binary is compiled for the Pi (arm64).
 #
 # Install layout (SDS §7.2 / cubekit-spec §11.2):
-#   /usr/share/cube/apps/<name>/<name>          the arm64 binary
+#   /usr/libexec/cube/apps/<name>               the arm64 binary (cube-app@.service ExecStart)
 #   /usr/share/cube/apps/<name>/schema.toml     emitted parameter schema
 #   /usr/share/cube/apps/<name>/manifest.toml   emitted manifest
 #   /usr/lib/systemd/system/cube-app@<name>.service.d/50-network.conf
@@ -23,6 +23,7 @@ CROSS_TARGET := aarch64-unknown-linux-gnu
 
 DESTDIR := debian/$(APP)
 APPDIR := $(DESTDIR)/usr/share/cube/apps/$(APP)
+BINDIR := $(DESTDIR)/usr/libexec/cube/apps
 DROPINDIR := $(DESTDIR)/usr/lib/systemd/system/cube-app@$(APP).service.d
 EMITDIR := debian/emit
 
@@ -46,8 +47,8 @@ override_dh_auto_build:
 	cargo build --release --target $(CROSS_TARGET) --bin $(APP)
 
 override_dh_auto_install:
-	install -d $(APPDIR)
-	install -m0755 target/$(CROSS_TARGET)/release/$(APP) $(APPDIR)/$(APP)
+	install -d $(APPDIR) $(BINDIR)
+	install -m0755 target/$(CROSS_TARGET)/release/$(APP) $(BINDIR)/$(APP)
 	install -m0644 $(EMITDIR)/schema.toml   $(APPDIR)/schema.toml
 	install -m0644 $(EMITDIR)/manifest.toml $(APPDIR)/manifest.toml
 	# Ship the network drop-in only if the app asked for network — emission
